@@ -24,7 +24,7 @@
 - **标签**：最多 12 个/条，列表按标签筛选
 - **导入导出**：单个 JSON（附件以 base64 内嵌），导入为合并语义
 - **每日快照**：Host 每天自动备份全部便签与附件（硬链接，几乎零拷贝），保留最近 7 份；导入与清空回收站前额外快照
-- **Agent 工具**：`scratchpad_list / search / read / create / append / update / delete / archive`
+- **Agent 工具**：`scratchpad_list / search / read / create / append / update / delete / archive / attach`
 
 ## 安装
 
@@ -74,6 +74,7 @@ dsh plugin --profile desktop add github:Chaiyahang/dsh-scratchpad
 | `scratchpad_update` | 重写正文，可选替换标签 |
 | `scratchpad_delete` | 移入回收站（7 天内可在面板恢复），到期连同附件清理 |
 | `scratchpad_archive` | 归档 / 取消归档（`unarchive: true`），归档便签可搜索但不在主列表 |
+| `scratchpad_attach` | 把本地文件挂进便签：复制进 store、原文件不动；图片/PDF 可预览，≤25 MB |
 
 ## 数据与限制
 
@@ -83,7 +84,8 @@ dsh plugin --profile desktop add github:Chaiyahang/dsh-scratchpad
 - 每条便签保留最近 10 版正文历史（`history.json`，仅本机、不随导出带出）；彻底删除便签会同时清除其历史
 - 归档便签不过期、不参与自动清理；Markdown 导出为文本出口，附件完整备份仍走 JSON 导出
 - 图片直接预览；其他附件一律下载，不在浏览器内打开
-- 附件是真实文件，Agent 读取时拿到绝对路径；Markdown 渲染不执行 HTML
+- 附件是真实文件，Agent 读取时拿到绝对路径，也能用 `scratchpad_attach` 把本地文件挂进便签（复制进 `files/`，原文件不动）；Markdown 渲染不执行 HTML
+- web 与 desktop 同时打开共享同一数据目录：每次读写前会检测另一进程的改动，避免相互覆盖（检测靠 mtime 比对，缩小而非消除竞态窗口）
 - UI 保存会检测其他改动（另一窗口或 Agent）：冲突时面板让用户选择「保留我的版本 / 改用已保存版本」，不会静默覆盖；Agent 工具之间仍是最后写入优先
 - 删除为软删除：面板立即隐藏，7 天后连同附件文件一并清理；面板内「回收站」可查看、恢复或彻底删除，Agent 的删除同样可在此期间撤销
 - 导入只有合并模式；数据仅本机，不跨设备同步
