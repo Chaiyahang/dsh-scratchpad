@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.8 — 2026-11-28
+
+### Added
+
+- 搜索全半角归一化（NFKC）：全角输入的查询能命中半角正文、附件名与标签，反之亦然——面板四个视图（主列表/归档/待办/归档兜底提示）、预览高亮与 Agent 的 `scratchpad_list` / `scratchpad_search` 同步生效；命中片段保持原字符不变
+- 导出 MD 标题随面板语言：文档标题、归档分组与空占位改由面板按当前语言下发（新增词条 `data.exportEmpty`）；无 labels 的裸 API 调用回退英文默认值，恶意标签被清洗为单行安全标题
+- `tests/export-md.test.mjs`、`tests/limits.test.mjs` 新增，覆盖导出标签与上载/导出边界
+
+### Fixed
+
+- 上载附件先校验声明的 `content-length` 再缓冲（超 25 MB 直接 413，不再读完全量才拒收）
+- JSON 导出新增附件总量上限（与导入的 100 MB 预算对齐）：超出时返回 413 并提示改用选择导出或 `attachments=0`，避免大库一次性导出撑爆 host 内存
+- README 工具清单补上 `scratchpad_archive`；`scratchpad_delete` 描述改为「移入回收站（7 天内可恢复）」以对齐软删除语义
+
 ## 0.3.7 — 2026-11-23
 
 ### Added
