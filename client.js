@@ -61,6 +61,7 @@ window.__ModuleLoader__.load({
         'archive.restore': 'Restore to notes',
         'data.exportMd': 'Export MD',
         'data.exportMdHint': 'Export every note as one Markdown file (text only, no attachments)',
+        'data.exportEmpty': '(empty)',
         'editor.copyCode': 'Copy',
         'file.screenshot': 'Screenshot',
         'tags.deleteTag': 'Delete tag',
@@ -200,6 +201,7 @@ window.__ModuleLoader__.load({
         'archive.restore': '恢复到便签',
         'data.exportMd': '导出 MD',
         'data.exportMdHint': '把全部便签导出为一个 Markdown 文件（文本出口，不含附件）',
+        'data.exportEmpty': '（空）',
         'editor.copyCode': '复制',
         'file.screenshot': '截图',
         'tags.deleteTag': '删除标签',
@@ -797,21 +799,34 @@ window.__ModuleLoader__.load({
      */
     function highlightNodes(chunk, needle, keyBase) {
       const source = String(chunk);
-      const target = typeof needle === 'string' ? needle.trim().toLowerCase() : '';
+      const target = typeof needle === 'string' ? needle.trim() : '';
       if (target === '') return [source];
-      const lowered = source.toLowerCase();
+      // Match on the width-folded text when folding keeps the length, so a
+      // half-width query highlights full-width text; a length-changing fold
+      // cannot index the source, and that chunk falls back to case-folding.
+      const folded = foldText(source);
+      const flat = folded.length === source.length;
+      const haystack = flat ? folded : source.toLowerCase();
+      const probe = flat ? foldText(target) : target.toLowerCase();
       const parts = [];
       let cursor = 0;
-      let at = lowered.indexOf(target);
+      let at = haystack.indexOf(probe);
       let count = 0;
       while (at >= 0) {
         if (at > cursor) parts.push(source.slice(cursor, at));
-        parts.push(h('mark', { key: `${keyBase}-${count++}`, className: 'dsh-sp__hit' }, source.slice(at, at + target.length)));
-        cursor = at + target.length;
-        at = lowered.indexOf(target, cursor);
+        parts.push(h('mark', { key: `${keyBase}-${count++}`, className: 'dsh-sp__hit' }, source.slice(at, at + probe.length)));
+        cursor = at + probe.length;
+        at = haystack.indexOf(probe, cursor);
       }
       if (cursor < source.length) parts.push(source.slice(cursor));
       return parts;
+    }
+
+    /** Width- and case-insensitive search form. NFKC folds full-width letters,
+     * punctuation and spaces onto their ASCII shapes, so a query typed in one
+     * width matches notes written in the other; toLowerCase handles the rest. */
+    function foldText(value) {
+      return String(value).normalize('NFKC').toLowerCase();
     }
 
     /** Inline spans: code, bold, italic. Text stays plain React children. */
@@ -3395,7 +3410,9 @@ window.__ModuleLoader__.load({
               method: 'POST',
               headers: { 'content-type': 'application/json' },
               cache: 'no-store',
-              body: JSON.stringify({}),
+              // Section labels in the panel's own language; the Host sanitizes
+              // and falls back to English when absent.
+              body: JSON.stringify({ labels: { title: t('panel.title'), archive: t('archive.title'), empty: t('data.exportEmpty') } }),
             });
             if (!response.ok) throw new Error('HTTP ' + response.status);
             const blob = await response.blob();
@@ -3649,27 +3666,27 @@ window.__ModuleLoader__.load({
 
       const visibleNotes = useMemo(() => {
         const parsed = parseQuery(query);
-        const needle = parsed.needle.toLowerCase();
+        const needle = foldText(parsed.needle);
         return notes
           .filter((note) => selectedTag === '' || note.tags.includes(selectedTag))
           .filter((note) => (parsed.after === 0 || note.updatedAt >= parsed.after)
             && (parsed.before === 0 || note.updatedAt <= parsed.before))
           .filter((note) => needle === ''
-            || note.text.toLowerCase().includes(needle)
-            || note.tags.some((tag) => tag.toLowerCase().includes(needle))
-            || note.attachments.some((attachment) => attachment.name.toLowerCase().includes(needle)));
+            || foldText(note.text).includes(needle)
+            || note.tags.some((tag) => foldText(tag).includes(needle))
+            || note.attachments.some((attachment) => foldText(attachment.name).includes(needle)));
       }, [notes, query, selectedTag]);
 
       /** Archive entries matching the search box (text/tags only). */
       const archiveFiltered = useMemo(() => {
         const parsed = parseQuery(query);
-        const needle = parsed.needle.toLowerCase();
+        const needle = foldText(parsed.needle);
         return archived
           .filter((note) => (parsed.after === 0 || note.updatedAt >= parsed.after)
             && (parsed.before === 0 || note.updatedAt <= parsed.before))
           .filter((note) => needle === ''
-            || note.text.toLowerCase().includes(needle)
-            || note.tags.some((tag) => tag.toLowerCase().includes(needle)));
+            || foldText(note.text).includes(needle)
+            || note.tags.some((tag) => foldText(tag).includes(needle)));
       }, [archived, query]);
 
       /** Total attachment bytes across all lists (rough disk-usage signal). */
@@ -3797,12 +3814,12 @@ window.__ModuleLoader__.load({
       /** To-do roll-up groups: one per note that has tasks, newest note first. */
       const todoGroups = useMemo(() => {
         const parsed = parseQuery(query);
-        const needle = parsed.needle.toLowerCase();
+        const needle = foldText(parsed.needle);
         return notes
           .filter((note) => selectedTag === '' || note.tags.includes(selectedTag))
           .filter((note) => (parsed.after === 0 || note.updatedAt >= parsed.after)
             && (parsed.before === 0 || note.updatedAt <= parsed.before))
-          .map((note) => ({ note, tasks: collectTasks(note).filter((task) => needle === '' || task.text.toLowerCase().includes(needle)) }))
+          .map((note) => ({ note, tasks: collectTasks(note).filter((task) => needle === '' || foldText(task.text).includes(needle)) }))
           .filter((group) => group.tasks.length > 0)
           .sort((left, right) => right.note.updatedAt - left.note.updatedAt);
       }, [notes, query, selectedTag]);
@@ -3811,14 +3828,14 @@ window.__ModuleLoader__.load({
       // (Top-level hook: conditional placement broke the hooks order → blank panel.)
       const archiveMatches = useMemo(() => {
         const parsed = parseQuery(query);
-        const needle = parsed.needle.toLowerCase();
+        const needle = foldText(parsed.needle);
         if (needle === '') return [];
         return archived
           .filter((note) => (parsed.after === 0 || note.updatedAt >= parsed.after)
             && (parsed.before === 0 || note.updatedAt <= parsed.before))
           .filter((note) => needle === ''
-            || note.text.toLowerCase().includes(needle)
-            || note.tags.some((tag) => tag.toLowerCase().includes(needle)));
+            || foldText(note.text).includes(needle)
+            || note.tags.some((tag) => foldText(tag).includes(needle)));
       }, [archived, query]);
 
       const statusLabel = (() => {

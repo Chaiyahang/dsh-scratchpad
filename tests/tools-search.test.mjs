@@ -24,6 +24,21 @@ try {
   const tagHit = await harness.runTool('scratchpad_search', { query: '采购' });
   assert(tagHit.includes('#采购'), 'tag-only matches surface with a tag-hit line');
 
+  // NFKC folding: queries match across full-width/half-width boundaries, and
+  // snippets still show the original characters.
+  await harness.runTool('scratchpad_create', { text: 'conference call at noon' });
+  const wideQuery = await harness.runTool('scratchpad_search', { query: 'ｃｏｎｆｅｒｅｎｃｅ' });
+  assert(wideQuery.includes('conference call at noon'), 'a full-width query matches half-width text');
+  await harness.runTool('scratchpad_create', { text: '会议记录：ＴＯＤＯ 列表' });
+  const narrowQuery = await harness.runTool('scratchpad_search', { query: 'todo' });
+  assert(narrowQuery.includes('ＴＯＤＯ 列表'), 'a half-width query matches full-width text, snippet keeps original width');
+  const wideList = await harness.runTool('scratchpad_list', { query: 'ＴＯＤＯ' });
+  assert(wideList.includes('会议记录'), 'scratchpad_list folds its query too');
+  const wideTag = await harness.runTool('scratchpad_create', { text: 'tagged wide', tags: ['ＰＲ'] });
+  const tagFiltered = await harness.runTool('scratchpad_list', { tag: 'pr' });
+  assert(tagFiltered.includes('tagged wide'), 'a half-width tag filter matches a full-width tag');
+  await harness.runTool('scratchpad_delete', { id: /\[([^\]]+)\]/.exec(wideTag)?.[1] || '' });
+
   const listed = await harness.runTool('scratchpad_list', { query: 'weather' });
   const id = /\[([^\]]+)\]/.exec(listed)?.[1];
   assert(Boolean(id), 'scratchpad_list carries the note id');

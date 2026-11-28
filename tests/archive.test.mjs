@@ -64,9 +64,11 @@ try {
   const pickedText = mdPicked.buffer.toString('utf8');
   assert(pickedText.includes('agent note') && !pickedText.includes('active draft'), 'md export honors an ids filter');
 
-  // Archive section: archived notes ride along under their own heading.
+  // Archive section: archived notes ride along under their own heading. The
+  // zh labels mirror what the panel sends in its Chinese locale.
   await harness.request('POST', NOTES, { json: { note: { ...agentNote, archivedAt: 101 } } });
-  const withArchive = await harness.request('POST', '/api/scratchpad/export-md', { json: {} });
+  const zhLabels = { labels: { title: '便签', archive: '归档', empty: '（空）' } };
+  const withArchive = await harness.request('POST', '/api/scratchpad/export-md', { json: zhLabels });
   const archiveText = withArchive.buffer.toString('utf8');
   assert(archiveText.includes('# 归档'), 'md export carries an archive section');
   assert(archiveText.includes('agent note'), 'the archived agent note rides along in the export');

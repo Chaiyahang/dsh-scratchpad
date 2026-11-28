@@ -101,6 +101,13 @@ assert(hits.join('').includes('WORLD'), 'marks keep the original casing of the h
 assert(flatten(renderInline('abc def', '')).every((token) => token !== 'mark'), 'no needle renders no marks');
 assert(flatten(renderInline('abc abc', 'abc')).filter((token) => token === 'mark').length === 2, 'every occurrence is marked');
 
+const wideHit = flatten(renderInline('ＷＯＲＬＤ news', 'world'));
+assert(wideHit.filter((token) => token === 'mark').length === 1, 'a half-width needle marks full-width text (length-preserving fold)');
+assert(wideHit.join('').includes('ＷＯＲＬＤ'), 'marks keep the original full-width characters');
+assert(wideHit.join('').includes('ｗｏｒｌｄ') === false, 'the mark does not rewrite the source text');
+assert(flatten(renderInline('ﬁne text', 'fine')).every((token) => token !== 'mark'),
+  'a length-changing fold cannot index the source and falls back to plain matching');
+
 let prefix = toggleLinePrefix('one\ntwo', 0, 7, 'ul');
 assert(prefix.text === '- one\n- two', 'ul applies to every selected line');
 prefix = toggleLinePrefix(prefix.text, 0, prefix.text.length, 'ul');

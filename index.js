@@ -18,6 +18,8 @@ const DEFAULT_LIST_LIMIT = 20;
 const MAX_LIST_LIMIT = 100;
 const EXPORT_FORMAT = 'dsh-scratchpad';
 const IMPORT_MAX_BYTES = 100 * 1024 * 1024;
+/** Attachment payload cap for JSON exports; aligned with the import cap so anything exportable re-imports. */
+const EXPORT_MAX_BYTES = IMPORT_MAX_BYTES;
 const MAX_IMPORT_NOTES = 5000;
 /** How often the orphan attachment sweep runs. */
 const GC_INTERVAL_MS = 60 * 60 * 1000;
@@ -443,6 +445,11 @@ export function apply(ctx) {
     const url = new URL(request.url);
     const name = (url.searchParams.get('name') || 'attachment').slice(0, 200);
     const type = (url.searchParams.get('type') || '').slice(0, 200);
+    // A declared length is rejected before buffering, so an oversized upload
+    // costs no memory; chunked bodies without the header fall through to the
+    // byte-count check after the read, exactly like handleImport.
+    const declared = Number(request.headers.get('content-length') || 0);
+    if (Number.isFinite(declared) && declared > MAX_ATTACHMENT_BYTES) throw new HttpError(413, 'attachment exceeds 25 MB');
     const bytes = Buffer.from(await request.arrayBuffer());
     if (bytes.byteLength === 0) throw badRequest('empty file');
     if (bytes.byteLength > MAX_ATTACHMENT_BYTES) throw new HttpError(413, 'attachment exceeds 25 MB');
@@ -472,6 +479,21 @@ export function apply(ctx) {
       : null;
     const effectiveFilter = idFilter !== null ? idFilter : queryFilter;
     const state = await readState();
+    // The export is built as one in-memory base64 document, so guard it with
+    // the same budget the importer accepts and point at the two supported
+    // exits — a selection (ids filter) or a text-only export — instead of
+    // risking the host process on a single oversized request.
+    if (withAttachments) {
+      let payloadBytes = 0;
+      for (const note of state.notes) {
+        if (note.deletedAt) continue;
+        if (effectiveFilter !== null && !effectiveFilter.has(note.id)) continue;
+        for (const attachment of note.attachments) payloadBytes += attachment.size;
+      }
+      if (payloadBytes > EXPORT_MAX_BYTES) {
+        throw new HttpError(413, 'export exceeds 100 MB of attachments; export a selection or pass attachments=0');
+      }
+    }
     const notes = [];
     for (const note of state.notes) {
       if (note.deletedAt) continue;
@@ -535,6 +557,9 @@ export function apply(ctx) {
       ? body.ids.filter((id) => typeof id === 'string' && /^[A-Za-z0-9-]{1,80}$/.test(id))
       : [];
     const idFilter = ids.length > 0 ? new Set(ids) : null;
+    // Section labels arrive in the panel's language (DICTS strings, sanitized
+    // below); a bare API call falls back to the English defaults.
+    const labels = readExportLabels(body?.labels);
     const state = await readState();
     const live = state.notes
       .filter((note) => !note.deletedAt && !note.archivedAt)
@@ -544,7 +569,7 @@ export function apply(ctx) {
       .filter((note) => !note.deletedAt && note.archivedAt)
       .filter((note) => !idFilter || idFilter.has(note.id))
       .sort((left, right) => left.archivedAt - right.archivedAt);
-    const parts = ['# Scratchpad', '', '> ' + new Date().toISOString().slice(0, 19).replace('T', ' ') + ' · ' + (live.length + archived.length) + ' notes', ''];
+    const parts = [`# ${labels.title}`, '', '> ' + new Date().toISOString().slice(0, 19).replace('T', ' ') + ' · ' + (live.length + archived.length) + ' notes', ''];
     const renderNote = (note) => {
       const when = note.archivedAt || note.updatedAt;
       const d = new Date(when);
@@ -552,11 +577,11 @@ export function apply(ctx) {
       const stamp = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
       parts.push('## ' + stamp, '');
       if (note.tags.length > 0) parts.push('> ' + note.tags.map((tag) => '#' + tag).join(' '), '');
-      parts.push(note.text.trim() === '' ? '(empty)' : note.text, '', '---', '');
+      parts.push(note.text.trim() === '' ? labels.empty : note.text, '', '---', '');
     };
     for (const note of live) renderNote(note);
     if (archived.length > 0) {
-      parts.push('# ' + '归档', '');
+      parts.push(`# ${labels.archive}`, '');
       for (const note of archived) renderNote(note);
     }
     const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
@@ -910,16 +935,16 @@ export function apply(ctx) {
       async execute(args, exec) {
         exec.signal.throwIfAborted();
         const state = await readState();
-        const query = typeof args?.query === 'string' ? args.query.trim().toLowerCase() : '';
-        const tag = typeof args?.tag === 'string' ? args.tag.trim().toLowerCase() : '';
+        const query = typeof args?.query === 'string' ? foldText(args.query.trim()) : '';
+        const tag = typeof args?.tag === 'string' ? foldText(args.tag.trim()) : '';
         const limit = Math.min(Math.max(Number.isInteger(args?.limit) ? args.limit : DEFAULT_LIST_LIMIT, 1), MAX_LIST_LIMIT);
         const matching = state.notes
           .filter((note) => !note.deletedAt)
-          .filter((note) => tag === '' || note.tags.some((item) => item.toLowerCase() === tag))
+          .filter((note) => tag === '' || note.tags.some((item) => foldText(item) === tag))
           .filter((note) => query === ''
-            || note.text.toLowerCase().includes(query)
-            || note.tags.some((item) => item.toLowerCase().includes(query))
-            || note.attachments.some((item) => item.name.toLowerCase().includes(query)))
+            || foldText(note.text).includes(query)
+            || note.tags.some((item) => foldText(item).includes(query))
+            || note.attachments.some((item) => foldText(item.name).includes(query)))
           .sort((left, right) => right.updatedAt - left.updatedAt)
           .slice(0, limit);
         if (matching.length === 0) return state.notes.length === 0 ? 'The scratchpad is empty.' : 'No scratchpad note matches that query.';
@@ -953,17 +978,17 @@ export function apply(ctx) {
       output: textOutput(),
       async execute(args, exec) {
         exec.signal.throwIfAborted();
-        const keywords = (typeof args?.query === 'string' ? args.query : '').toLowerCase().split(/\s+/).filter(Boolean);
+        const keywords = (typeof args?.query === 'string' ? foldText(args.query) : '').split(/\s+/).filter(Boolean);
         if (keywords.length === 0) throw new Error('query must contain at least one keyword');
-        const tag = typeof args?.tag === 'string' ? args.tag.trim().toLowerCase() : '';
+        const tag = typeof args?.tag === 'string' ? foldText(args.tag.trim()) : '';
         const limit = Math.min(Math.max(Number.isInteger(args?.limit) ? args.limit : DEFAULT_LIST_LIMIT, 1), MAX_LIST_LIMIT);
         const state = await readState();
         const matching = state.notes
           .filter((note) => !note.deletedAt)
-          .filter((note) => tag === '' || note.tags.some((item) => item.toLowerCase() === tag))
-          .filter((note) => keywords.every((keyword) => note.text.toLowerCase().includes(keyword)
-            || note.tags.some((item) => item.toLowerCase().includes(keyword))
-            || note.attachments.some((item) => item.name.toLowerCase().includes(keyword))))
+          .filter((note) => tag === '' || note.tags.some((item) => foldText(item) === tag))
+          .filter((note) => keywords.every((keyword) => foldText(note.text).includes(keyword)
+            || note.tags.some((item) => foldText(item).includes(keyword))
+            || note.attachments.some((item) => foldText(item.name).includes(keyword))))
           .sort((left, right) => right.updatedAt - left.updatedAt);
         if (matching.length === 0) return 'No scratchpad note matches those keywords.';
         const shown = Math.min(matching.length, limit);
@@ -974,10 +999,10 @@ export function apply(ctx) {
           bits.push('(' + note.attachments.length + ' attachment' + (note.attachments.length === 1 ? '' : 's') + ', updated ' + new Date(note.updatedAt).toISOString() + ')');
           lines.push('- ' + bits.filter(Boolean).join(' '));
           for (const snippet of searchSnippets(note.text, keywords)) lines.push('  · ' + snippet);
-          for (const item of note.tags.filter((tagItem) => keywords.some((keyword) => tagItem.toLowerCase().includes(keyword)))) {
+          for (const item of note.tags.filter((tagItem) => keywords.some((keyword) => foldText(tagItem).includes(keyword)))) {
             lines.push('  · tag hit: #' + item);
           }
-          for (const item of note.attachments.filter((file) => keywords.some((keyword) => file.name.toLowerCase().includes(keyword)))) {
+          for (const item of note.attachments.filter((file) => keywords.some((keyword) => foldText(file.name).includes(keyword)))) {
             lines.push('  · attachment hit: ' + item.name);
           }
         }
@@ -1332,13 +1357,25 @@ function snapshotStamp(label) {
   return label ? stamp + '-' + label : stamp;
 }
 
+/** Width- and case-insensitive search form. NFKC folds full-width letters,
+ * punctuation and spaces onto their ASCII shapes, so a query typed in one
+ * width matches notes written in the other; toLowerCase handles the rest. */
+function foldText(value) {
+  return String(value).normalize('NFKC').toLowerCase();
+}
+
 /**
  * Context windows around keyword hits in a note's text: at most three snippets,
  * overlapping windows on one line merged, each trimmed and ellipsized.
  */
 function searchSnippets(text, keywords) {
   const lines = String(text).split('\n');
-  const lowered = lines.map((line) => line.toLowerCase());
+  const lowered = lines.map((line) => {
+    // A length-preserving fold indexes the original line directly; a
+    // length-changing fold cannot, so that line keeps plain case-folding.
+    const folded = foldText(line);
+    return folded.length === line.length ? folded : line.toLowerCase();
+  });
   const spans = [];
   for (const keyword of keywords) {
     for (let index = 0; index < lines.length; index += 1) {
@@ -1369,6 +1406,28 @@ async function archiveCorruptStore(path) {
   try {
     await rename(path, `${path}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`);
   } catch {}
+}
+
+/**
+ * Labels for the Markdown export, sent by the panel in its own language.
+ * Each is collapsed to a single line without Markdown control characters and
+ * capped, so a hostile value can at worst distort a heading in a local file;
+ * missing, empty or non-string entries fall back to the English defaults.
+ */
+function readExportLabels(input) {
+  const defaults = { title: 'Scratchpad', archive: 'Archive', empty: '(empty)' };
+  if (input === null || typeof input !== 'object') return defaults;
+  return {
+    title: exportLabel(input.title) ?? defaults.title,
+    archive: exportLabel(input.archive) ?? defaults.archive,
+    empty: exportLabel(input.empty) ?? defaults.empty,
+  };
+}
+
+function exportLabel(value) {
+  if (typeof value !== 'string') return null;
+  const label = value.replace(/[\p{C}]+/gu, ' ').replace(/[>#]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  return label === '' ? null : label;
 }
 
 function readNote(input) {
