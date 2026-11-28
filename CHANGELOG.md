@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0 — 2026-11-28
+
+### Added
+
+- Agent 新工具 `scratchpad_attach`：把本地文件挂进已有便签——绝对路径读取、复制进 store（原文件不动）、按扩展名识别类型（图片/PDF 可预览），可自定义显示名，≤25 MB；目标便签在挂载途中被并发删除时自动回滚，不留孤儿文件
+- 工具元数据升级：全部工具携带 `timeoutMs`（10 秒，卡住的磁盘调用不再拖死整个回合）；`scratchpad_list / search / read` 标记并发安全（`isConcurrencySafe`），harness 可并行执行多个只读查询；旧版 host 忽略这些字段时自动退回原行为
+- 工具注册失败改为逐个告警、不再中断其余工具（与路由注册同契约）
+- `tests/attach-tool.test.mjs`、`tests/cross-process.test.mjs` 新增，覆盖挂载工具与跨进程并发场景
+
+### Fixed
+
+- `scratchpad_append / update / delete / archive` 改为从本次写入的返回值汇报结果：目标便签在执行途中被并发删除时如实报告（此前可能输出过期字符数或假成功）
+- 跨进程缓存校验：每次读写前比对 `notes.json` 的 mtime+size，另一 host 进程（web 与 desktop 双开共享数据目录）写入过就丢弃内存缓存重新加载，本地写回不再覆盖对方便签（mtime 比对缩小而非消除竞态窗口；真正的跨进程锁留待 storageDomain 迁移）
+
 ## 0.3.8 — 2026-11-28
 
 ### Added
