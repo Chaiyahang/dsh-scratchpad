@@ -24,7 +24,7 @@
 - **标签**：最多 12 个/条，列表按标签筛选
 - **导入导出**：单个 JSON（附件以 base64 内嵌），导入为合并语义
 - **每日快照**：Host 每天自动备份全部便签与附件（硬链接，几乎零拷贝），保留最近 7 份；导入与清空回收站前额外快照
-- **Agent 工具**：`scratchpad_list / search / read / create / append / update / delete`
+- **Agent 工具**：`scratchpad_list / search / read / create / append / update / delete / archive`
 
 ## 安装
 
@@ -72,7 +72,7 @@ dsh plugin --profile desktop add github:Chaiyahang/dsh-scratchpad
 | `scratchpad_create` | 新建（可带标签、置顶） |
 | `scratchpad_append` | 追加一段 |
 | `scratchpad_update` | 重写正文，可选替换标签 |
-| `scratchpad_delete` | 删除便签及附件文件 |
+| `scratchpad_delete` | 移入回收站（7 天内可在面板恢复），到期连同附件清理 |
 | `scratchpad_archive` | 归档 / 取消归档（`unarchive: true`），归档便签可搜索但不在主列表 |
 
 ## 数据与限制
