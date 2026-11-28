@@ -6,6 +6,9 @@ try {
   const upload = await harness.request('POST', FILES, { bytes: Buffer.from('%PDF-1.4 fake'), query: { name: 'doc.pdf', type: 'application/pdf' } });
   assert(upload.body.ok, 'pdf uploads');
   const served = await harness.request('GET', FILES, { query: { id: upload.body.attachment.id } });
+  if (served.headers.get('content-type') !== 'application/pdf') {
+    throw new Error(`pdf serves as application/pdf (status=${served.status}, body=${served.buffer.toString('utf8').slice(0, 120)})`);
+  }
   assert(served.headers.get('content-type') === 'application/pdf', 'pdf serves as application/pdf');
   assert((served.headers.get('content-disposition') || '').startsWith('inline'), 'pdf is not forced to download');
   assert(served.headers.get('content-security-policy') === null, 'pdf skips the sandbox CSP so the viewer can spawn');

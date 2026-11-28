@@ -35,6 +35,10 @@ try {
   const stored = JSON.parse(await readFile(join(snapshotsDir, preImport, 'notes.json'), 'utf8'));
   assert(stored.notes.some((item) => item.id === 'snap-note'), 'snapshot carries the note document');
   const snapshottedFiles = await readdir(join(snapshotsDir, preImport, 'files'));
+  if (!snapshottedFiles.includes(attach.body.attachment.storedName)) {
+    const live = await readdir(join(harness.dir, 'scratchpad', 'files')).catch((error) => `ERR ${error.code}`);
+    throw new Error(`snapshot hard-links the attachment file (snapshotted=${JSON.stringify(snapshottedFiles)}, live=${JSON.stringify(live)}, warnings=${JSON.stringify(harness.warnings)})`);
+  }
   assert(snapshottedFiles.includes(attach.body.attachment.storedName), 'snapshot hard-links the attachment file');
 
   // Same-day dedup: the hourly sweep must not add another folder today.

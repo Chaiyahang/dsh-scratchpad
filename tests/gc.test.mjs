@@ -21,6 +21,10 @@ try {
   const entries = (await readdir(filesDir)).sort();
   assert(!entries.includes('orphan-old.png') && !entries.includes('orphan-any.png'),
     'unreferenced files are swept regardless of age');
+  if (!entries.includes(keep.body.attachment.storedName)) {
+    const store = await (await import('node:fs/promises')).readFile(join(harness.dir, 'scratchpad', 'notes.json'), 'utf8').catch((e) => `ERR ${e.code}`);
+    throw new Error(`trash-referenced files are kept (entries=${JSON.stringify(entries)}, store=${String(store).slice(0, 400)})`);
+  }
   assert(entries.includes(keep.body.attachment.storedName), 'trash-referenced files are kept');
   console.log('gc test passed');
 } finally {

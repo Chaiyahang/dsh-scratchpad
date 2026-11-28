@@ -6,7 +6,7 @@
  * the Agent tools read and write the same durable store. The client talks to it
  * through the authenticated shared Fetch channel at `/api/scratchpad/*`.
  */
-import { copyFile, link, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import os from 'node:os';
 
@@ -34,6 +34,14 @@ const SNAPSHOT_DIR = 'snapshots';
 const SNAPSHOT_KEEP = 7;
 /** Prior texts kept per note, newest first; the file lives outside notes.json. */
 const MAX_NOTE_HISTORY = 10;
+/** Uploads not yet referenced by a note stay recoverable this long; after it the sweep reclaims them. */
+const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
+/** Hard cap on tracked pending uploads; the oldest entries give way first. */
+const PENDING_MAX = 500;
+/** Mutations hold this lock so two host processes sharing the data directory cannot interleave check-and-write. */
+const NOTES_LOCK_TIMEOUT_MS = 5000;
+/** A lock older than this belongs to a crashed holder and may be broken. */
+const NOTES_LOCK_STALE_MS = 15000;
 /**
  * Consecutive auto-saves within this window count as one editing burst: only
  * the text at the burst's start is recorded, so a minute of typing cannot fill
@@ -56,6 +64,8 @@ export function apply(ctx) {
   const notesFile = join(baseDir, 'notes.json');
   /** One-generation copy of the last good document, rotated in before every write. */
   const backupFile = `${notesFile}.bak`;
+  /** Cross-process write gate; held for the duration of one mutation. */
+  const lockFile = `${notesFile}.lock`;
 
   /** `{ revision, notes }`, loaded once and kept in memory. */
   let cache = null;
@@ -65,10 +75,14 @@ export function apply(ctx) {
   /** Serializes every mutation and the JSON write that follows it. */
   let queue = Promise.resolve();
   /**
-   * Uploaded attachments that no note references yet. Serving them keeps a
-   * just-dropped thumbnail working during the debounce before the note saves.
+   * Uploaded attachments no note references yet. Two layers, two jobs:
+   * `recentUploads` registers synchronously so the orphan sweep — which may
+   * run before this request's queue task — always sees the file protected;
+   * the persisted `pending-uploads.json` keeps drafts alive across restarts.
    */
   const recentUploads = new Map();
+  const pendingFile = join(baseDir, 'pending-uploads.json');
+  let pendingUploads = null;
   /** Per-note prior texts, keyed by note id. Derived data — no .bak rotation. */
   const historyFile = join(baseDir, 'history.json');
   let historyCache = null;
@@ -161,19 +175,66 @@ export function apply(ctx) {
     diskStamp = await diskStampOf();
   }
 
+  function delay(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /**
+   * Run `task` while holding the notes lock file. The lock closes the gap the
+   * mtime check cannot: between our stamp check and the write, another host
+   * process (web and desktop share the data directory) could write. Creation
+   * is exclusive; a lock older than NOTES_LOCK_STALE_MS belongs to a crashed
+   * holder and is broken. When the lock stays busy past the timeout we log and
+   * proceed unlocked — the mtime check still guards the common case.
+   */
+  async function withNotesLock(task) {
+    // First run: the data directory may not exist yet, and the lock lives in it.
+    await mkdir(baseDir, { recursive: true }).catch(() => {});
+    let handle = null;
+    const deadline = Date.now() + NOTES_LOCK_TIMEOUT_MS;
+    for (;;) {
+      try {
+        handle = await open(lockFile, 'wx');
+        break;
+      } catch (error) {
+        if (error?.code !== 'EEXIST') throw error;
+        if (Date.now() >= deadline) {
+          ctx.logger?.warn?.('scratchpad: notes lock stayed busy; applying the change without it (the mtime check still guards)');
+          return task(false);
+        }
+        try {
+          const stats = await stat(lockFile);
+          if (Date.now() - stats.mtimeMs > NOTES_LOCK_STALE_MS) {
+            await unlink(lockFile).catch(() => {});
+          }
+        } catch {}
+        await delay(25);
+      }
+    }
+    try {
+      await handle.writeFile(`${process.pid}\n`).catch(() => {});
+      return await task(true);
+    } finally {
+      await handle.close().catch(() => {});
+      await unlink(lockFile).catch(() => {});
+    }
+  }
+
   /**
    * Run one mutation against the live state, bump the revision, persist.
    * Returning `false` from the operation declines the change: no bump, no write.
    */
   function mutate(operation) {
     return enqueue(async () => {
-      const state = await load();
-      const result = await operation(state);
-      if (result !== false) {
-        state.revision += 1;
-        await writeState();
-      }
-      return result;
+      return withNotesLock(async () => {
+        const state = await load();
+        const result = await operation(state);
+        if (result !== false) {
+          state.revision += 1;
+          await writeState();
+        }
+        return result;
+      });
     });
   }
 
@@ -487,7 +548,26 @@ export function apply(ctx) {
     if (!/^[A-Za-z0-9-]{1,80}(?:\.[A-Za-z0-9]{1,10})?$/.test(storedName)) throw badRequest('missing attachment name');
     const state = await readState();
     const referenced = state.notes.some((note) => note.attachments.some((item) => item.storedName === storedName));
-    if (!referenced) await removeFiles([{ storedName }]);
+    if (!referenced) {
+      await removeFiles([{ storedName }]);
+      // A registration or pending entry for a deleted file protects nothing;
+      // drop both now (the pending write serializes with the other writers).
+      for (const [key, entry] of recentUploads) {
+        if (entry.storedName === storedName) recentUploads.delete(key);
+      }
+      await enqueue(async () => {
+        const pending = await loadPending();
+        const kept = pending.filter((item) => item.storedName !== storedName);
+        if (kept.length !== pending.length) {
+          pendingUploads = kept;
+          try {
+            await writePending();
+          } catch (error) {
+            ctx.logger?.warn?.('scratchpad: could not prune pending uploads:', error instanceof Error ? error.message : String(error));
+          }
+        }
+      });
+    }
     return json({ ok: true });
   }
 
@@ -651,7 +731,7 @@ export function apply(ctx) {
           if (bytes.byteLength > MAX_ATTACHMENT_BYTES) throw new HttpError(413, 'an attachment exceeds 25 MB');
           totalBytes += bytes.byteLength;
           if (totalBytes > IMPORT_MAX_BYTES) throw new HttpError(413, 'import is larger than 100 MB');
-          const saved = await saveAttachment(bytes, rawAttachment.name, rawAttachment.type);
+          const saved = await saveAttachment(bytes, rawAttachment.name, rawAttachment.type, false);
           stagedFiles.push(saved);
           attachments.push(saved);
         }
@@ -727,7 +807,10 @@ export function apply(ctx) {
         break;
       }
     }
-    if (!attachment) attachment = recentUploads.get(id) || null;
+    if (!attachment) {
+      const pending = await loadPending();
+      attachment = pending.find((item) => item.id === id) || null;
+    }
     if (!attachment) return new Response('not found', { status: 404 });
     let bytes;
     let servedName = null;
@@ -771,18 +854,62 @@ export function apply(ctx) {
   // Attachments on disk
   // -------------------------------------------------------------------
 
-  async function saveAttachment(bytes, name, type) {
+  /** Pending uploads, loaded once and kept in memory; corrupt bytes self-heal like the other documents. */
+  async function loadPending() {
+    if (pendingUploads) return pendingUploads;
+    try {
+      const parsed = JSON.parse(await readFile(pendingFile, 'utf8'));
+      pendingUploads = Array.isArray(parsed) ? parsed.map(readPendingEntry).filter(Boolean) : [];
+    } catch (error) {
+      if (error?.code !== 'ENOENT') {
+        await archiveCorruptStore(pendingFile);
+        ctx.logger?.warn?.('scratchpad: pending-uploads.json was unreadable; archived it and started empty');
+      }
+      pendingUploads = [];
+    }
+    return pendingUploads;
+  }
+
+  async function writePending() {
+    const body = `${JSON.stringify(pendingUploads)}\n`;
+    const temp = `${pendingFile}.${process.pid}.tmp`;
+    await writeFile(temp, body, 'utf8');
+    await rename(temp, pendingFile);
+  }
+
+  async function saveAttachment(bytes, name, type, track = true) {
     const id = newId();
     const kind = type.startsWith('image/') ? 'image' : 'file';
     const extension = extensionOf(name);
     const storedName = extension ? `${id}${extension}` : id;
-    await mkdir(filesDir, { recursive: true });
-    await writeFile(join(filesDir, storedName), bytes);
     const attachment = { id, name, type, size: bytes.byteLength, kind, storedName };
-    recentUploads.set(id, attachment);
-    if (recentUploads.size > 200) {
+    // Register BEFORE the file lands: the awaits below yield to the event
+    // loop, and an orphan sweep that slips between the write and a later
+    // registration would see an unreferenced file and delete it. If the write
+    // then fails, the stale registration protects nothing and expires.
+    recentUploads.set(id, { ...attachment, savedAt: Date.now() });
+    if (recentUploads.size > PENDING_MAX) {
       const oldest = recentUploads.keys().next().value;
       if (oldest !== undefined) recentUploads.delete(oldest);
+    }
+    await mkdir(filesDir, { recursive: true });
+    await writeFile(join(filesDir, storedName), bytes);
+    if (track) {
+      // Import passes track=false: its staged files become note-referenced or
+      // rolled back within the same request, so there is nothing to persist.
+      // Writers serialize through the mutation queue so a concurrent first
+      // loadPending cannot lose the entry to a cache overwrite.
+      return enqueue(async () => {
+        const list = await loadPending();
+        if (!list.some((item) => item.id === id)) list.push({ ...attachment, savedAt: Date.now() });
+        if (list.length > PENDING_MAX) list.splice(0, list.length - PENDING_MAX);
+        try {
+          await writePending();
+        } catch (error) {
+          ctx.logger?.warn?.('scratchpad: could not persist the pending upload:', error instanceof Error ? error.message : String(error));
+        }
+        return attachment;
+      });
     }
     return attachment;
   }
@@ -800,16 +927,40 @@ export function apply(ctx) {
   async function sweepOrphans() {
     await enqueue(async () => {
       const state = await load();
+      const pending = await loadPending();
       const referenced = new Set();
+      const noteNames = new Set();
       for (const note of state.notes) {
         for (const attachment of note.attachments) {
           referenced.add(attachment.storedName);
           if (attachment.thumbName) referenced.add(attachment.thumbName);
+          noteNames.add(attachment.storedName);
+          if (attachment.thumbName) noteNames.add(attachment.thumbName);
         }
       }
-      for (const attachment of recentUploads.values()) {
-        referenced.add(attachment.storedName);
-        if (attachment.thumbName) referenced.add(attachment.thumbName);
+      // Pending entries and in-memory registrations exist to keep just-uploaded
+      // files alive until the note save lands; drop the ones a note now
+      // references or that expired — they no longer protect anything.
+      const now = Date.now();
+      for (const [key, entry] of recentUploads) {
+        if (noteNames.has(entry.storedName) || now - entry.savedAt > PENDING_TTL_MS) recentUploads.delete(key);
+      }
+      for (const entry of recentUploads.values()) {
+        referenced.add(entry.storedName);
+        if (entry.thumbName) referenced.add(entry.thumbName);
+      }
+      const kept = pending.filter((entry) => !noteNames.has(entry.storedName) && now - entry.savedAt <= PENDING_TTL_MS);
+      if (kept.length !== pending.length) {
+        pendingUploads = kept;
+        try {
+          await writePending();
+        } catch (error) {
+          ctx.logger?.warn?.('scratchpad: could not prune pending uploads:', error instanceof Error ? error.message : String(error));
+        }
+      }
+      for (const entry of kept) {
+        referenced.add(entry.storedName);
+        if (entry.thumbName) referenced.add(entry.thumbName);
       }
       let entries;
       try {
@@ -860,7 +1011,11 @@ export function apply(ctx) {
           if (error?.code === 'ENOENT') return;
           try {
             await copyFile(from, to);
-          } catch {}
+          } catch (copyError) {
+            // A snapshot missing an attachment is a silent data-loss hole; say so.
+            ctx.logger?.warn?.('scratchpad: snapshot could not capture attachment ' + name + ': '
+              + (copyError instanceof Error ? copyError.message : String(copyError)));
+          }
         }
       }));
       await rotateSnapshots();
@@ -1431,6 +1586,18 @@ function readAttachment(input) {
   const size = Number.isFinite(input.size) && input.size >= 0 ? Math.round(input.size) : 0;
   const kind = input.kind === 'image' ? 'image' : 'file';
   return { id, name, type, size, kind, storedName, thumbName: thumbName || null };
+}
+
+/** Normalize tags: trimmed, single-spaced, unique case-insensitively, bounded. */
+/** Normalize a persisted pending-upload entry; null means "drop it". */
+function readPendingEntry(input) {
+  if (input === null || typeof input !== 'object') return null;
+  const attachment = readAttachment(input);
+  if (attachment === null) return null;
+  return {
+    ...attachment,
+    savedAt: Number.isFinite(input.savedAt) && input.savedAt > 0 ? Math.round(input.savedAt) : Date.now(),
+  };
 }
 
 /** Normalize tags: trimmed, single-spaced, unique case-insensitively, bounded. */
