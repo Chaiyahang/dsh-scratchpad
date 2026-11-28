@@ -6,8 +6,8 @@
  * the Agent tools read and write the same durable store. The client talks to it
  * through the authenticated shared Fetch channel at `/api/scratchpad/*`.
  */
-import { copyFile, link, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { copyFile, link, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import os from 'node:os';
 
 const API = '/api/scratchpad';
@@ -60,6 +60,8 @@ export function apply(ctx) {
   /** `{ revision, notes }`, loaded once and kept in memory. */
   let cache = null;
   let loading = null;
+  /** mtime+size last observed on disk for notes.json; a mismatch means another host process wrote. */
+  let diskStamp = null;
   /** Serializes every mutation and the JSON write that follows it. */
   let queue = Promise.resolve();
   /**
@@ -81,8 +83,28 @@ export function apply(ctx) {
     return run;
   }
 
+  /** Cheap cross-process staleness probe: mtime+size of notes.json, null when the file is absent. */
+  async function diskStampOf() {
+    try {
+      const stats = await stat(notesFile);
+      return `${stats.mtimeMs}:${stats.size}`;
+    } catch {
+      return null;
+    }
+  }
+
   async function load() {
-    if (cache) return cache;
+    if (cache) {
+      // Another host process (web and desktop share the data directory) may
+      // have written notes.json behind this cache. One stat per call detects
+      // that; on a mismatch drop the cache and reread, so the next write
+      // applies to the document that is actually on disk instead of silently
+      // overwriting the other process's notes. The read→stat gap remains a
+      // narrow theoretical window — the full fix is a real cross-process lock.
+      const stamp = await diskStampOf();
+      if (stamp === diskStamp) return cache;
+      cache = null;
+    }
     if (!loading) {
       loading = (async () => {
         let parsed = null;
@@ -105,6 +127,7 @@ export function apply(ctx) {
         }
         const state = sanitizeStore(parsed);
         cache = state !== null ? state : { revision: 0, notes: [] };
+        diskStamp = await diskStampOf();
         return cache;
       })().finally(() => {
         loading = null;
@@ -135,6 +158,7 @@ export function apply(ctx) {
       }
     }
     await rename(temp, notesFile);
+    diskStamp = await diskStampOf();
   }
 
   /**
@@ -918,6 +942,42 @@ export function apply(ctx) {
     return state.notes.find((item) => item.id === id && !item.deletedAt);
   }
 
+  /** Execute for scratchpad_attach, declared standalone to keep the definition object flat. */
+  const attachExecute = async (args, exec) => {
+    exec.signal.throwIfAborted();
+    const id = typeof args?.id === 'string' ? args.id : '';
+    const path = typeof args?.path === 'string' ? args.path.trim() : '';
+    if (path === '') throw new Error('path must be a local file path');
+    const displayName = (typeof args?.name === 'string' && args.name.trim() !== '')
+      ? args.name.trim().slice(0, 200)
+      : (basename(path) || 'attachment');
+    const state = await readState();
+    if (!findNote(state, id)) return `No scratchpad note with id "${id}". Call scratchpad_list to see the available notes.`;
+    let bytes;
+    try {
+      bytes = await readFile(path);
+    } catch {
+      throw new Error('could not read that file — check that the path exists and is readable');
+    }
+    if (bytes.byteLength === 0) throw new Error('that file is empty');
+    if (bytes.byteLength > MAX_ATTACHMENT_BYTES) throw new Error('that file exceeds the 25 MB attachment limit');
+    const attachment = await saveAttachment(bytes, displayName, mimeFromExtension(basename(path)));
+    const outcome = await mutate((current) => {
+      const note = findNote(current, id);
+      if (!note) return false;
+      note.attachments.push(attachment);
+      note.updatedAt = Date.now();
+      return true;
+    });
+    if (outcome !== true) {
+      // The note vanished mid-flight; the stored copy would be an orphan, so
+      // remove it now instead of waiting for the sweep.
+      await removeFiles([attachment]);
+      return `No scratchpad note with id "${id}". The file was not attached.`;
+    }
+    return 'Attached ' + attachment.name + ' (' + attachment.kind + ', ' + attachment.size + ' bytes) to scratchpad note ' + id + '.';
+  };
+
   const tools = [
     {
       name: 'scratchpad_list',
@@ -1097,16 +1157,20 @@ export function apply(ctx) {
         if (addition.trim() === '') throw new Error('text must not be empty');
         const state = await readState();
         if (!findNote(state, id)) return `No scratchpad note with id "${id}". Call scratchpad_list to see the available notes.`;
-        await mutate(async (current) => {
+        // The operation reports the text it actually stored, so the answer is
+        // computed from this tool's own write — not a re-read another mutation
+        // (or a deletion) may already have raced past.
+        const saved = await mutate(async (current) => {
           const note = findNote(current, id);
-          if (!note) return;
+          if (!note) return false;
           await recordHistory(note, true);
           note.text = note.text.trimEnd() === '' ? addition : `${note.text.trimEnd()}\n${addition}`;
           note.updatedAt = Date.now();
           note.source = 'agent';
+          return note.text;
         });
-        const updated = findNote(await readState(), id);
-        return `Appended to scratchpad note ${id} (${updated ? updated.text.length : 0} characters now).`;
+        if (typeof saved !== 'string') return `No scratchpad note with id "${id}". It was deleted while the tool was running.`;
+        return `Appended to scratchpad note ${id} (${saved.length} characters now).`;
       },
     },
     {
@@ -1129,16 +1193,18 @@ export function apply(ctx) {
         const text = typeof args?.text === 'string' ? args.text.slice(0, MAX_TEXT_LENGTH) : '';
         const state = await readState();
         if (!findNote(state, id)) return `No scratchpad note with id "${id}". Call scratchpad_list to see the available notes.`;
-        await mutate(async (current) => {
+        const saved = await mutate(async (current) => {
           const note = findNote(current, id);
-          if (!note) return;
+          if (!note) return false;
           if (note.text !== text) await recordHistory(note, true);
           note.text = text;
           if (Array.isArray(args?.tags)) note.tags = readTags(args.tags);
           note.updatedAt = Date.now();
           note.source = 'agent';
+          return note.text;
         });
-        return `Updated scratchpad note ${id} (${text.length} characters).`;
+        if (typeof saved !== 'string') return `No scratchpad note with id "${id}". It was deleted while the tool was running.`;
+        return `Updated scratchpad note ${id} (${saved.length} characters).`;
       },
     },
     {
@@ -1159,11 +1225,13 @@ export function apply(ctx) {
         const state = await readState();
         const note = findNote(state, id);
         if (!note) return `No scratchpad note with id "${id}". Nothing was deleted.`;
-        await mutate((current) => {
+        const outcome = await mutate((current) => {
           const index = current.notes.findIndex((item) => item.id === id);
           if (index < 0 || current.notes[index].deletedAt) return false;
           current.notes[index] = { ...current.notes[index], deletedAt: Date.now() };
+          return true;
         });
+        if (outcome !== true) return `No scratchpad note with id "${id}". It was deleted while the tool was running.`;
         return `Deleted scratchpad note ${id}.`;
       },
     },
@@ -1186,16 +1254,45 @@ export function apply(ctx) {
         const archiving = args?.unarchive !== true;
         const state = await readState();
         if (!findNote(state, id)) return `No scratchpad note with id "${id}". Call scratchpad_list to see the available notes.`;
-        await mutate((current) => {
+        const outcome = await mutate((current) => {
           const note = findNote(current, id);
-          if (!note) return;
+          if (!note) return false;
           note.archivedAt = archiving ? Date.now() : 0;
           note.updatedAt = Date.now();
+          return true;
         });
+        if (outcome !== true) return `No scratchpad note with id "${id}". It was deleted while the tool was running.`;
         return (archiving ? 'Archived scratchpad note ' : 'Unarchived scratchpad note ') + id + '.';
       },
     },
+    {
+      name: 'scratchpad_attach',
+      description: "Attach a local file to an existing Scratchpad note. The file is copied into the scratchpad store (the original stays where it is) and shows up in the panel — images and PDF preview inline, everything else downloads. Use it when the user asks to keep a file with a note ('attach the screenshot', 'put the report in a note'), typically right after the file was generated or located. Size limit 25 MB.",
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'path'],
+        properties: {
+          id: { type: 'string', description: 'The note id from scratchpad_list or scratchpad_search.' },
+          path: { type: 'string', description: 'Absolute path of the local file to attach.' },
+          name: { type: 'string', description: "Optional display name shown in the panel (default: the file's base name)." },
+        },
+      },
+      timeoutMs: 10000,
+      execute: attachExecute,
+    },
   ];
+
+  // Per-tool metadata the newer Harness tool registries understand: a stalled
+  // disk call is capped instead of hanging the turn, and the read-only tools
+  // may run in parallel with each other (writes stay exclusive). On hosts that
+  // ignore the fields this degrades to the previous behavior.
+  for (const definition of tools) {
+    if (definition.timeoutMs === undefined) definition.timeoutMs = 10000;
+    if (definition.name === 'scratchpad_list' || definition.name === 'scratchpad_search' || definition.name === 'scratchpad_read') {
+      definition.isConcurrencySafe = () => true;
+    }
+  }
 
   // -------------------------------------------------------------------
   // Registration
@@ -1276,7 +1373,16 @@ export function apply(ctx) {
 
   ctx.inject(['tools'], (scoped) => {
     for (const definition of tools) {
-      scoped.effect(() => scoped.tools.register(definition), `scratchpad: tool ${definition.name}`);
+      scoped.effect(() => {
+        try {
+          scoped.tools.register(definition);
+        } catch (error) {
+          // A single tool failing to register must not take down the rest;
+          // the warning keeps the failure diagnosable (same contract as routes).
+          ctx.logger?.warn?.('scratchpad: tool ' + definition.name + ' could not register: '
+            + (error instanceof Error ? error.message : String(error)));
+        }
+      }, 'scratchpad: tool ' + definition.name);
     }
   });
 }
@@ -1399,6 +1505,27 @@ function snippetOf(lines, span) {
   const source = lines[span.index];
   const raw = source.slice(span.from, span.to).replace(/\s+/g, ' ').trim();
   return (span.from > 0 ? '…' : '') + raw + (span.to < source.length ? '…' : '');
+}
+
+/** Mime types worth getting right for Agent-attached files; unknown types download as opaque bytes. */
+const ATTACH_MIME = {
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  gif: 'image/gif',
+  ico: 'image/vnd.microsoft.icon',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  pdf: 'application/pdf',
+  txt: 'text/plain',
+  md: 'text/markdown',
+  csv: 'text/csv',
+};
+
+function mimeFromExtension(name) {
+  const extension = extensionOf(name);
+  return extension ? (ATTACH_MIME[extension.slice(1)] || '') : '';
 }
 
 /** Move an unreadable document aside, keeping the bytes for manual recovery. */
