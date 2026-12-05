@@ -50,6 +50,48 @@ try {
   const picked = await harness.request('POST', '/api/scratchpad/export', { json: { ids: ['small-note'] } });
   assert(picked.status === 200 && picked.body.notes.length === 1, 'an ids-filtered export under the budget answers');
 
+  // Text cap: a refusal, never a silent cut. The panel keeps its full text
+  // and sees why the save failed — and the way out.
+  const NOTES = '/api/scratchpad/notes';
+  const CAP = 1_000_000; // MAX_TEXT_LENGTH in index.js
+  const textOf = async (id) => (await harness.request('GET', NOTES)).body.notes.find((note) => note.id === id).text;
+  const log = { id: 'log-note', text: 'INFO worker heartbeat ok\n'.repeat(38_000), createdAt: 1, updatedAt: 1, attachments: [] };
+  const pasted = await harness.request('POST', NOTES, { json: { note: log } });
+  assert(pasted.status === 200 && await textOf('log-note') === log.text,
+    `a pasted log of ${log.text.length} characters saves whole`);
+  const refused = await harness.request('POST', NOTES, {
+    json: { note: { ...log, id: 'long-note', text: 'x'.repeat(CAP + 1) } },
+  });
+  assert(refused.status === 413 && JSON.stringify(refused.body).includes(String(CAP)), 'a note over the text cap answers 413');
+  assert(JSON.stringify(refused.body).includes('file attachment'), 'the refusal names the way out');
+  assert((await harness.request('GET', NOTES)).body.notes.every((note) => note.id !== 'long-note'),
+    'the refused note is not stored, truncated or otherwise');
+  const failsWith = async (name, args, needle) => {
+    const error = await harness.runTool(name, args).catch((thrown) => thrown);
+    assert(error instanceof Error && String(error.message).includes(needle), `${name} refuses: ${needle}`);
+  };
+  await failsWith('scratchpad_create', { text: 'y'.repeat(CAP + 1) }, String(CAP));
+  await failsWith('scratchpad_update', { id: 'small-note', text: 'y'.repeat(CAP + 1) }, String(CAP));
+  await failsWith('scratchpad_update', { id: 'small-note', text: '   ' }, 'must not be empty');
+  await failsWith('scratchpad_append', { id: 'small-note', text: 'z'.repeat(CAP) }, 'limit');
+  assert(await textOf('small-note') === 'light', 'a refused tool call leaves the note as it was');
+
+  // An oversized note that already exists (an old import) stays editable —
+  // it just must not grow.
+  const bulky = 'b'.repeat(CAP + 500);
+  const imported = await harness.request('POST', '/api/scratchpad/import', {
+    json: { document: { format: 'dsh-scratchpad', version: 1, notes: [{ id: 'bulky-note', text: bulky, attachments: [] }] } },
+  });
+  assert(imported.status === 200 && await textOf('bulky-note') === bulky, 'an import brings an oversized note across intact');
+  const shorter = await harness.request('POST', NOTES, {
+    json: { note: { id: 'bulky-note', text: bulky.slice(0, CAP), createdAt: 1, updatedAt: 3, attachments: [] } },
+  });
+  assert(shorter.status === 200, 'an oversized note can be saved shorter');
+  const grown = await harness.request('POST', NOTES, {
+    json: { note: { id: 'bulky-note', text: bulky.slice(0, CAP) + '!', createdAt: 1, updatedAt: 4, attachments: [] } },
+  });
+  assert(grown.status === 413, 'an oversized note cannot grow');
+
   console.log('limits test passed');
 } finally {
   await harness.cleanup();

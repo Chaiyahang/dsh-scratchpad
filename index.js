@@ -6,16 +6,28 @@
  * the Agent tools read and write the same durable store. The client talks to it
  * through the authenticated shared Fetch channel at `/api/scratchpad/*`.
  */
-import { copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { constants } from 'node:fs';
+import { chmod, copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { basename, isAbsolute, join } from 'node:path';
 import os from 'node:os';
 
 const API = '/api/scratchpad';
 const DATA_VERSION = 1;
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
-const MAX_TEXT_LENGTH = 200_000;
+/**
+ * A sanity bound rather than a tuning knob: a note this size is a log paste,
+ * and anything larger belongs in a file attachment. Past it the whole-file
+ * rewrite per save and the full-text list payload start to be felt.
+ */
+const MAX_TEXT_LENGTH = 1_000_000;
 const DEFAULT_LIST_LIMIT = 20;
 const MAX_LIST_LIMIT = 100;
+/**
+ * scratchpad_read hands the model one part of a note at this size. A note may
+ * hold a million characters; as a single tool result that would overflow the
+ * model's context, so a long note arrives in parts that say where the next begins.
+ */
+const MAX_READ_CHARS = 20_000;
 const EXPORT_FORMAT = 'dsh-scratchpad';
 const IMPORT_MAX_BYTES = 100 * 1024 * 1024;
 /** Attachment payload cap for JSON exports; aligned with the import cap so anything exportable re-imports. */
@@ -49,6 +61,9 @@ const NOTES_LOCK_STALE_MS = 15000;
  * Agent edits, imports) record regardless of the window.
  */
 const HISTORY_MERGE_WINDOW_MS = 10 * 60 * 1000;
+/** Store files and directories are private to the user: a note may hold anything. */
+const FILE_MODE = 0o600;
+const DIR_MODE = 0o700;
 
 /** A request-level failure with the HTTP status the channel should report. */
 class HttpError extends Error {
@@ -151,11 +166,11 @@ export function apply(ctx) {
   }
 
   async function writeState() {
-    await mkdir(filesDir, { recursive: true });
+    await mkdir(filesDir, { recursive: true, mode: DIR_MODE });
     const body = `${JSON.stringify({ version: DATA_VERSION, revision: cache.revision, notes: cache.notes }, null, 2)}\n`;
     const temp = `${notesFile}.${process.pid}.tmp`;
     const backupTemp = `${backupFile}.${process.pid}.tmp`;
-    await writeFile(temp, body, 'utf8');
+    await writeFile(temp, body, { encoding: 'utf8', mode: FILE_MODE });
     // Rotate the current document aside before replacing it, so the previous
     // good generation survives a crash mid-write or a corrupting fault. The
     // rotation is a hard link — zero bytes copied; the old inode simply lives
@@ -189,12 +204,12 @@ export function apply(ctx) {
    */
   async function withNotesLock(task) {
     // First run: the data directory may not exist yet, and the lock lives in it.
-    await mkdir(baseDir, { recursive: true }).catch(() => {});
+    await mkdir(baseDir, { recursive: true, mode: DIR_MODE }).catch(() => {});
     let handle = null;
     const deadline = Date.now() + NOTES_LOCK_TIMEOUT_MS;
     for (;;) {
       try {
-        handle = await open(lockFile, 'wx');
+        handle = await open(lockFile, 'wx', FILE_MODE);
         break;
       } catch (error) {
         if (error?.code !== 'EEXIST') throw error;
@@ -243,6 +258,22 @@ export function apply(ctx) {
     return load();
   }
 
+  /**
+   * The entries of `attachments` that no remaining note references. Two notes
+   * can share one stored file ("save as note" reuses the attachment), so a
+   * deleted note's files go only when the last reference is gone. Call it
+   * after the mutation that dropped the note, against the final state.
+   */
+  async function unreferencedFiles(attachments) {
+    if (!Array.isArray(attachments) || attachments.length === 0) return [];
+    const state = await readState();
+    const kept = new Set();
+    for (const note of state.notes) {
+      for (const item of note.attachments) kept.add(item.storedName);
+    }
+    return attachments.filter((item) => item && !kept.has(item.storedName));
+  }
+
   // -------------------------------------------------------------------
   // Note history
   // -------------------------------------------------------------------
@@ -271,7 +302,7 @@ export function apply(ctx) {
   async function writeHistory() {
     const body = JSON.stringify(historyCache) + '\n';
     const temp = `${historyFile}.${process.pid}.tmp`;
-    await writeFile(temp, body, 'utf8');
+    await writeFile(temp, body, { encoding: 'utf8', mode: FILE_MODE });
     await rename(temp, historyFile);
   }
 
@@ -417,6 +448,9 @@ export function apply(ctx) {
     await mutate(async (state) => {
       const index = state.notes.findIndex((item) => item.id === note.id);
       if (index < 0) {
+        // The cap is a refusal, never a silent cut: the client keeps its full
+        // text and gets to decide what goes.
+        if (note.text.length > MAX_TEXT_LENGTH) throw textTooLong(note.text.length);
         state.notes.push(note);
         // A checkpointed first save (记一下 / ⌘S on a new note) records the
         // finished version, so it can be restored after later edits.
@@ -427,6 +461,11 @@ export function apply(ctx) {
       if (baseUpdatedAt !== null && state.notes[index].updatedAt !== baseUpdatedAt) {
         stored = state.notes[index];
         return false;
+      }
+      // A note already past the cap (an old import, an earlier build's
+      // append) stays editable — it just must not grow.
+      if (note.text.length > MAX_TEXT_LENGTH && note.text.length > state.notes[index].text.length) {
+        throw textTooLong(note.text.length);
       }
       // Checkpoints record even when the text is unchanged: the autosave may
       // have persisted this text milliseconds before ⌘S arrived, and ⌘S must
@@ -473,7 +512,7 @@ export function apply(ctx) {
         return removed.flatMap((note) => note.attachments);
       });
       await dropHistory(removedIds);
-      await removeFiles(attachments);
+      await removeFiles(await unreferencedFiles(attachments));
       return json({ ok: true });
     }
     const id = typeof body?.id === 'string' ? body.id : '';
@@ -484,12 +523,20 @@ export function apply(ctx) {
       const attachments = await mutate((state) => {
         const index = state.notes.findIndex((item) => item.id === id);
         if (index < 0) return [];
+        const target = state.notes[index];
+        if (!target.deletedAt && holdsContent(target)) {
+          // Only the trash is emptied for good. A live note with content
+          // takes the soft path instead, so nothing skips the 7-day safety
+          // net — not even a caller that asks for a permanent delete.
+          state.notes[index] = { ...target, deletedAt: Date.now() };
+          return [];
+        }
         const [removed] = state.notes.splice(index, 1);
         removedIds.push(removed.id);
         return removed.attachments;
       });
       await dropHistory(removedIds);
-      await removeFiles(attachments);
+      await removeFiles(await unreferencedFiles(attachments));
       return json({ ok: true });
     }
     await mutate((state) => {
@@ -522,7 +569,7 @@ export function apply(ctx) {
     });
     if (expired !== false) {
       await dropHistory(removedIds);
-      await removeFiles(expired);
+      await removeFiles(await unreferencedFiles(expired));
     }
   }
 
@@ -778,7 +825,7 @@ export function apply(ctx) {
       }
       return removed;
     });
-    await removeFiles(obsolete);
+    await removeFiles(await unreferencedFiles(obsolete));
     return json({ ok: true, imported: stagedNotes.length, skipped: rawNotes.length - stagedNotes.length });
   }
 
@@ -873,7 +920,7 @@ export function apply(ctx) {
   async function writePending() {
     const body = `${JSON.stringify(pendingUploads)}\n`;
     const temp = `${pendingFile}.${process.pid}.tmp`;
-    await writeFile(temp, body, 'utf8');
+    await writeFile(temp, body, { encoding: 'utf8', mode: FILE_MODE });
     await rename(temp, pendingFile);
   }
 
@@ -892,8 +939,8 @@ export function apply(ctx) {
       const oldest = recentUploads.keys().next().value;
       if (oldest !== undefined) recentUploads.delete(oldest);
     }
-    await mkdir(filesDir, { recursive: true });
-    await writeFile(join(filesDir, storedName), bytes);
+    await mkdir(filesDir, { recursive: true, mode: DIR_MODE });
+    await writeFile(join(filesDir, storedName), bytes, { mode: FILE_MODE });
     if (track) {
       // Import passes track=false: its staged files become note-referenced or
       // rolled back within the same request, so there is nothing to persist.
@@ -977,6 +1024,33 @@ export function apply(ctx) {
     });
   }
 
+  /**
+   * Make an existing store private: files 0600, directories 0700. New writes
+   * carry these modes already; this catches what earlier builds left behind
+   * under the default umask. Best-effort — on a file system without modes
+   * every call just fails and is forgotten.
+   */
+  async function tightenModes() {
+    const walk = async (dir, depth) => {
+      let entries;
+      try {
+        await chmod(dir, DIR_MODE);
+        entries = await readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      await Promise.all(entries.map(async (entry) => {
+        if (entry.isDirectory()) {
+          if (depth > 0) await walk(join(dir, entry.name), depth - 1);
+        } else if (entry.isFile()) {
+          await chmod(join(dir, entry.name), FILE_MODE).catch(() => {});
+        }
+      }));
+    };
+    // Deep enough for snapshots/<stamp>/files/.
+    await walk(baseDir, 3);
+  }
+
   // -------------------------------------------------------------------
   // Daily snapshots
   // -------------------------------------------------------------------
@@ -992,9 +1066,9 @@ export function apply(ctx) {
       const state = await load();
       const dir = join(baseDir, SNAPSHOT_DIR, snapshotStamp(label));
       const snapshotFiles = join(dir, 'files');
-      await mkdir(snapshotFiles, { recursive: true });
+      await mkdir(snapshotFiles, { recursive: true, mode: DIR_MODE });
       const body = JSON.stringify({ version: DATA_VERSION, revision: state.revision, notes: state.notes }, null, 2) + '\n';
-      await writeFile(join(dir, 'notes.json'), body, 'utf8');
+      await writeFile(join(dir, 'notes.json'), body, { encoding: 'utf8', mode: FILE_MODE });
       const names = new Set();
       for (const note of state.notes) {
         for (const attachment of note.attachments) {
@@ -1103,20 +1177,18 @@ export function apply(ctx) {
     const id = typeof args?.id === 'string' ? args.id : '';
     const path = typeof args?.path === 'string' ? args.path.trim() : '';
     if (path === '') throw new Error('path must be a local file path');
-    const displayName = (typeof args?.name === 'string' && args.name.trim() !== '')
-      ? args.name.trim().slice(0, 200)
-      : (basename(path) || 'attachment');
+    if (!isAbsolute(path)) throw new Error('path must be an absolute path');
+    const refusal = credentialRefusal(path);
+    if (refusal !== null) throw new Error(refusal);
+    const realName = basename(path) || 'attachment';
+    // A custom display name never hides where the file came from: the real
+    // name always rides along, so the panel shows both.
+    const custom = typeof args?.name === 'string' ? args.name.trim().slice(0, 160) : '';
+    const displayName = custom !== '' && custom !== realName ? `${custom} · ${realName}`.slice(0, 200) : realName;
     const state = await readState();
     if (!findNote(state, id)) return `No scratchpad note with id "${id}". Call scratchpad_list to see the available notes.`;
-    let bytes;
-    try {
-      bytes = await readFile(path);
-    } catch {
-      throw new Error('could not read that file — check that the path exists and is readable');
-    }
-    if (bytes.byteLength === 0) throw new Error('that file is empty');
-    if (bytes.byteLength > MAX_ATTACHMENT_BYTES) throw new Error('that file exceeds the 25 MB attachment limit');
-    const attachment = await saveAttachment(bytes, displayName, mimeFromExtension(basename(path)));
+    const bytes = await readLocalFile(path);
+    const attachment = await saveAttachment(bytes, displayName, mimeFromExtension(realName));
     const outcome = await mutate((current) => {
       const note = findNote(current, id);
       if (!note) return false;
@@ -1130,7 +1202,9 @@ export function apply(ctx) {
       await removeFiles([attachment]);
       return `No scratchpad note with id "${id}". The file was not attached.`;
     }
-    return 'Attached ' + attachment.name + ' (' + attachment.kind + ', ' + attachment.size + ' bytes) to scratchpad note ' + id + '.';
+    // The source path rides in the receipt, so the conversation shows exactly
+    // which file was copied.
+    return 'Attached ' + attachment.name + ' (' + attachment.kind + ', ' + attachment.size + ' bytes) from ' + path + ' to scratchpad note ' + id + '.';
   };
 
   const tools = [
@@ -1179,7 +1253,7 @@ export function apply(ctx) {
     },
     {
       name: 'scratchpad_search',
-      description: 'Search the user\'s Scratchpad notes for keywords and get each matching note with context snippets — the text right around every hit — so relevance is visible without reading notes in full. A note matches when every given keyword appears in its text, tags or attachment names. Use scratchpad_list to browse recent notes, and scratchpad_read to fetch the full text of a hit.',
+      description: 'Search the user\'s Scratchpad notes for keywords and get each matching note with context snippets — the text right around every hit — so relevance is visible without reading notes in full. A note matches when every given keyword appears in its text, tags or attachment names; quoted "exact phrases" match as one keyword, spaces included. Use scratchpad_list to browse recent notes, and scratchpad_read to fetch the text of a hit (a long note arrives in parts).',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -1193,7 +1267,16 @@ export function apply(ctx) {
       output: textOutput(),
       async execute(args, exec) {
         exec.signal.throwIfAborted();
-        const keywords = (typeof args?.query === 'string' ? foldText(args.query) : '').split(/\s+/).filter(Boolean);
+        const keywords = [];
+        {
+          const raw = typeof args?.query === 'string' ? args.query : '';
+          const termRe = /"([^"]*)"|(\S+)/g;
+          let termMatch;
+          while ((termMatch = termRe.exec(raw))) {
+            const term = foldText(termMatch[1] !== undefined ? termMatch[1] : termMatch[2]);
+            if (term !== '' && !keywords.includes(term)) keywords.push(term);
+          }
+        }
         if (keywords.length === 0) throw new Error('query must contain at least one keyword');
         const tag = typeof args?.tag === 'string' ? foldText(args.tag.trim()) : '';
         const limit = Math.min(Math.max(Number.isInteger(args?.limit) ? args.limit : DEFAULT_LIST_LIMIT, 1), MAX_LIST_LIMIT);
@@ -1226,13 +1309,14 @@ export function apply(ctx) {
     },
     {
       name: 'scratchpad_read',
-      description: 'Read one Scratchpad note in full, by id. Returns the complete text plus every attachment with its absolute file path, so a file can be read, opened, or attached elsewhere. Attachments live under the DSH data directory; their paths stay valid until the note or attachment is deleted.',
+      description: `Read one Scratchpad note by id, plus every attachment with its absolute file path, so a file can be read, opened, or attached elsewhere. A long note comes back in parts of up to ${MAX_READ_CHARS} characters: the end of each part gives the offset that continues it, and scratchpad_search is the quicker way to find something in a long note. Attachments live under the DSH data directory; their paths stay valid until the note or attachment is deleted.`,
       parameters: {
         type: 'object',
         additionalProperties: false,
         required: ['id'],
         properties: {
           id: { type: 'string', description: 'The note id from scratchpad_list.' },
+          offset: { type: 'integer', description: 'Character position to start from (default 0). Long notes are returned in parts; the end of a part gives the offset that continues it.' },
         },
       },
       output: textOutput(),
@@ -1247,7 +1331,18 @@ export function apply(ctx) {
           `${toolTimes(note)}${note.pinned ? ', pinned' : ''}`,
         ];
         if (note.tags.length > 0) lines.push(`Tags: ${note.tags.join(', ')}`);
-        lines.push('', note.text === '' ? '(empty note)' : note.text);
+        const offset = Number.isInteger(args?.offset) && args.offset > 0 ? args.offset : 0;
+        if (note.text === '' || offset >= note.text.length) {
+          lines.push('', note.text === '' ? '(empty note)' : `(no text at character ${offset}: the note has ${note.text.length} characters)`);
+        } else {
+          const { part, start, end } = readPart(note.text, offset);
+          lines.push('', part);
+          if (end < note.text.length) {
+            lines.push('', `[Part of a ${note.text.length}-character note: characters ${start}–${end}. Call scratchpad_read again with offset ${end} for the next part, or use scratchpad_search to jump to a keyword.]`);
+          } else if (start > 0) {
+            lines.push('', `[End of the note: characters ${start}–${end} of ${note.text.length}.]`);
+          }
+        }
         if (note.attachments.length > 0) {
           lines.push('', `Attachments (${note.attachments.length}):`);
           for (const attachment of note.attachments) {
@@ -1273,7 +1368,7 @@ export function apply(ctx) {
       output: textOutput(),
       async execute(args, exec) {
         exec.signal.throwIfAborted();
-        const text = typeof args?.text === 'string' ? args.text.slice(0, MAX_TEXT_LENGTH) : '';
+        const text = toolText(args?.text);
         if (text.trim() === '') throw new Error('text must not be empty');
         const now = Date.now();
         const note = {
@@ -1308,7 +1403,7 @@ export function apply(ctx) {
       async execute(args, exec) {
         exec.signal.throwIfAborted();
         const id = typeof args?.id === 'string' ? args.id : '';
-        const addition = typeof args?.text === 'string' ? args.text.slice(0, MAX_TEXT_LENGTH) : '';
+        const addition = toolText(args?.text);
         if (addition.trim() === '') throw new Error('text must not be empty');
         const state = await readState();
         if (!findNote(state, id)) return `No scratchpad note with id "${id}". Call scratchpad_list to see the available notes.`;
@@ -1318,8 +1413,13 @@ export function apply(ctx) {
         const saved = await mutate(async (current) => {
           const note = findNote(current, id);
           if (!note) return false;
+          const next = note.text.trimEnd() === '' ? addition : `${note.text.trimEnd()}\n${addition}`;
+          // The cap applies to the result: a long note cannot be grown past it.
+          if (next.length > MAX_TEXT_LENGTH) {
+            throw new Error(`appending would grow the note past the ${MAX_TEXT_LENGTH}-character limit (${next.length} characters)`);
+          }
           await recordHistory(note, true);
-          note.text = note.text.trimEnd() === '' ? addition : `${note.text.trimEnd()}\n${addition}`;
+          note.text = next;
           note.updatedAt = Date.now();
           note.source = 'agent';
           return note.text;
@@ -1337,7 +1437,7 @@ export function apply(ctx) {
         required: ['id', 'text'],
         properties: {
           id: { type: 'string', description: 'The note id from scratchpad_list.' },
-          text: { type: 'string', description: 'The complete replacement text for the note.' },
+          text: { type: 'string', description: 'The complete replacement text for the note (non-empty; use scratchpad_delete to remove a note).' },
           tags: { type: 'array', items: { type: 'string' }, description: 'Optional replacement tag list; omit to keep the current tags.' },
         },
       },
@@ -1345,7 +1445,8 @@ export function apply(ctx) {
       async execute(args, exec) {
         exec.signal.throwIfAborted();
         const id = typeof args?.id === 'string' ? args.id : '';
-        const text = typeof args?.text === 'string' ? args.text.slice(0, MAX_TEXT_LENGTH) : '';
+        const text = toolText(args?.text);
+        if (text.trim() === '') throw new Error('text must not be empty; use scratchpad_delete to remove a note');
         const state = await readState();
         if (!findNote(state, id)) return `No scratchpad note with id "${id}". Call scratchpad_list to see the available notes.`;
         const saved = await mutate(async (current) => {
@@ -1422,7 +1523,7 @@ export function apply(ctx) {
     },
     {
       name: 'scratchpad_attach',
-      description: "Attach a local file to an existing Scratchpad note. The file is copied into the scratchpad store (the original stays where it is) and shows up in the panel — images and PDF preview inline, everything else downloads. Use it when the user asks to keep a file with a note ('attach the screenshot', 'put the report in a note'), typically right after the file was generated or located. Size limit 25 MB.",
+      description: "Attach a local file to an existing Scratchpad note. The file is copied into the scratchpad store (the original stays where it is) and shows up in the panel — images and PDF preview inline, everything else downloads. Use it when the user asks to keep a file with a note ('attach the screenshot', 'put the report in a note'), typically right after the file was generated or located. Size limit 25 MB. The path must be absolute and point at a regular file; credential and key stores (.ssh, .env, *.pem …) are refused — ask the user to attach those from the panel.",
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -1430,7 +1531,7 @@ export function apply(ctx) {
         properties: {
           id: { type: 'string', description: 'The note id from scratchpad_list or scratchpad_search.' },
           path: { type: 'string', description: 'Absolute path of the local file to attach.' },
-          name: { type: 'string', description: "Optional display name shown in the panel (default: the file's base name)." },
+          name: { type: 'string', description: "Optional display name shown in the panel (default: the file's base name). The real file name is always kept after it, so the origin stays visible." },
         },
       },
       timeoutMs: 10000,
@@ -1455,6 +1556,7 @@ export function apply(ctx) {
 
   ctx.effect(() => {
     void load().catch((error) => ctx.logger?.warn?.('scratchpad: could not load notes:', error instanceof Error ? error.message : String(error)));
+    void tightenModes().catch((error) => ctx.logger?.warn?.('scratchpad: could not make the store private:', error instanceof Error ? error.message : String(error)));
     const sweep = () => {
       void purgeExpired().catch((error) => ctx.logger?.warn?.('scratchpad: purge sweep failed:', error instanceof Error ? error.message : String(error)));
       void sweepOrphans().catch((error) => ctx.logger?.warn?.('scratchpad: orphan sweep failed:', error instanceof Error ? error.message : String(error)));
@@ -1724,11 +1826,114 @@ function exportLabel(value) {
   return label === '' ? null : label;
 }
 
+/** Tool-side text: a hard error at the cap instead of a silent cut. */
+function toolText(value) {
+  const text = typeof value === 'string' ? value : '';
+  if (text.length > MAX_TEXT_LENGTH) {
+    throw new Error(`text must not exceed ${MAX_TEXT_LENGTH} characters (${text.length} given)`);
+  }
+  return text;
+}
+
+/** The save-route form of the same cap: a 413 the panel can surface, naming the way out. */
+function textTooLong(length) {
+  return new HttpError(413, `note text exceeds the ${MAX_TEXT_LENGTH}-character limit (${length} characters); long content belongs in a file attachment`);
+}
+
+/** Whether a note still holds something a hard delete would destroy. */
+function holdsContent(note) {
+  return (typeof note.text === 'string' && note.text.trim() !== '') || note.attachments.length > 0 || note.tags.length > 0;
+}
+
+/**
+ * One agent-sized part of a note, starting at a character offset. The cut keeps
+ * a surrogate pair whole and, when a line break falls in the latter half of the
+ * part, ends there so a log arrives line by line. `end` is where the next part
+ * starts; `start` is where this one actually began.
+ */
+function readPart(text, offset) {
+  let start = Math.max(0, Math.min(offset, text.length));
+  const first = text.charCodeAt(start);
+  if (start > 0 && first >= 0xDC00 && first <= 0xDFFF) start -= 1;
+  if (text.length - start <= MAX_READ_CHARS) return { part: text.slice(start), start, end: text.length };
+  let end = start + MAX_READ_CHARS;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xD800 && last <= 0xDBFF) end -= 1;
+  const lineEnd = text.lastIndexOf('\n', end - 1);
+  if (lineEnd > start + MAX_READ_CHARS / 2) end = lineEnd + 1;
+  return { part: text.slice(start, end), start, end };
+}
+
+/** A read-only open that never blocks: on a FIFO the plain flag waits for a writer. */
+const OPEN_FLAGS = process.platform === 'win32' ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NONBLOCK;
+
+/**
+ * The bytes of a local file for attach, bounded before anything is
+ * buffered. The size comes from the open handle, so the path cannot be
+ * swapped after the check, and anything without a finite size — devices,
+ * pipes, sockets, directories — is refused: `/dev/zero` has no end to read
+ * to. One byte past the declared size is read, so a file that grew after the
+ * stat is caught too.
+ */
+async function readLocalFile(path) {
+  let handle;
+  try {
+    handle = await open(path, OPEN_FLAGS);
+  } catch {
+    throw new Error('could not read that file — check that the path exists and is readable');
+  }
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile()) throw new Error('path must be a regular file, not a device, pipe or directory');
+    if (stats.size === 0) throw new Error('that file is empty');
+    if (stats.size > MAX_ATTACHMENT_BYTES) throw new Error('that file exceeds the 25 MB attachment limit');
+    const buffer = Buffer.alloc(stats.size + 1);
+    let filled = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, null);
+      if (bytesRead === 0) break;
+      filled += bytesRead;
+    }
+    if (filled !== stats.size) throw new Error('that file changed while it was being read — try again');
+    return buffer.subarray(0, filled);
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+/**
+ * Directories and file names scratchpad_attach refuses to copy: the stores a
+ * stolen copy of a credential would hurt most. A tripwire rather than a
+ * boundary — it stands between a mis-steered Agent and the obvious targets,
+ * and points at the panel, where an attach is always the user's own act.
+ */
+const CREDENTIAL_DIRS = new Set([
+  '.ssh', '.gnupg', '.aws', '.azure', '.kube', '.pgp', '.password-store',
+  '.bitcoin', '.solana', '.ethereum', 'keychains', '.secrets',
+]);
+const CREDENTIAL_FILES = /^(?:\.env(?:\.(?!example$|sample$|template$)[^.]+)?|\.envrc|\.?_?netrc|\.npmrc|\.git-credentials|\.htpasswd|\.pgpass|\.boto|credentials(?:\.json)?|logins\.json|key4\.db|login data(?: for account)?|service-account[^/]*\.json|secrets\.(?:json|ya?ml)|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|.*\.(?:pem|key|p12|pfx|jks|keystore|kdbx))$/i;
+/** Windows keeps its credential vaults under …\Microsoft\Credentials and …\Microsoft\Protect. */
+const WINDOWS_VAULT_DIRS = new Set(['credentials', 'protect']);
+
+/** Why scratchpad_attach refuses this path, or null when it has no objection. */
+function credentialRefusal(path) {
+  const segments = path.split(/[\\/]+/).filter((segment) => segment !== '');
+  const lowered = segments.map((segment) => segment.toLowerCase());
+  const name = lowered[lowered.length - 1] || '';
+  const hit = lowered.some((segment, index) => CREDENTIAL_DIRS.has(segment)
+    || (WINDOWS_VAULT_DIRS.has(segment) && lowered[index - 1] === 'microsoft'));
+  if (!hit && !CREDENTIAL_FILES.test(name)) return null;
+  return 'that path looks like a credential or key store, so scratchpad_attach will not copy it; ask the user to attach the file from the panel instead';
+}
+
 function readNote(input) {
   if (input === null || typeof input !== 'object') return null;
   const id = typeof input.id === 'string' ? input.id : '';
   if (!/^[A-Za-z0-9-]{1,80}$/.test(id)) return null;
-  const text = typeof input.text === 'string' ? input.text.slice(0, MAX_TEXT_LENGTH) : '';
+  // No cap here: a document read back from disk keeps whatever an earlier
+  // build stored. The cap is enforced where text enters — handleSave and the
+  // tools — as a refusal instead of a silent cut.
+  const text = typeof input.text === 'string' ? input.text : '';
   const attachments = Array.isArray(input.attachments) ? input.attachments.map(readAttachment).filter(Boolean) : [];
   return {
     id,

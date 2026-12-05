@@ -21,6 +21,11 @@ try {
   const onlyOne = await harness.runTool('scratchpad_search', { query: 'review weather' });
   assert(onlyOne.includes('No scratchpad note matches'), 'a note matching only some keywords is out');
 
+  const phraseHit = await harness.runTool('scratchpad_search', { query: '"scratchpad_search PR"' });
+  assert(phraseHit.includes('review the scratchpad_search PR'), 'a quoted phrase matches contiguously');
+  const phraseMiss = await harness.runTool('scratchpad_search', { query: '"PR scratchpad_search"' });
+  assert(phraseMiss.includes('No scratchpad note matches'), 'word order matters inside quotes');
+
   const tagHit = await harness.runTool('scratchpad_search', { query: '采购' });
   assert(tagHit.includes('#采购'), 'tag-only matches surface with a tag-hit line');
 

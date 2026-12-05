@@ -145,6 +145,20 @@ const lightbox = collect(renderWith({ ready: true, preview: note.attachments[0],
 assert(lightbox.cls.includes('dsh-sp__lightbox') && lightbox.cls.includes('dsh-sp__lightboxBar'),
   'a previewed attachment renders the lightbox with its action bar');
 
+// A pasted log can run to a million characters; a card still carries only its
+// head, so neither rendering the feed nor typing in the editor (which
+// re-renders it on every keystroke) scales with the note.
+const huge = { ...note, text: '日志标题\n' + '2026-12-05 INFO worker heartbeat ok\n'.repeat(30_000) };
+const size = (node) => collect(node).text.reduce((total, part) => total + part.length, 0);
+assert(huge.text.length > 1_000_000, 'the sample note runs past a million characters');
+assert(size(parts.NoteCard({ note: huge, active: false, confirming: false, t, onOpen: noop, onTogglePin: noop, onRequestDelete: noop, onSend: noop })) < 2200,
+  'a huge note renders only its head on a card');
+assert(size(parts.TrashCard({ note: { ...huge, deletedAt: now }, t, onRestore: noop, onDeleteForever: noop })) < 2200,
+  'a huge note renders only its head on a trash card');
+const historyStates = { ready: true, historyOpen: true, historyItems: [{ text: huge.text, updatedAt: now }], editor: { ...editor, id: 'n1', historyCount: 1 } };
+assert(size(renderWith(historyStates)) < 2400, 'a collapsed history row renders only its head');
+assert(size(renderWith({ ...historyStates, expandedHistory: `${now}-0` })) > 1_000_000, 'an expanded history row still shows the whole text');
+
 // Component-level regression guards (kept from the original smoke test).
 const card = parts.NoteCard({ note, active: true, confirming: false, t, onOpen: noop, onTogglePin: noop, onRequestDelete: noop, onSend: noop });
 assert(card && typeof card.type !== 'undefined', 'NoteCard renders (links, thumbnails, tags)');

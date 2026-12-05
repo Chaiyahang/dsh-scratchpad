@@ -68,6 +68,9 @@ window.__ModuleLoader__.load({
         'tags.deleteTag': 'Delete tag',
         'tags.deletedEverywhere': 'Tag removed from all notes:',
         'tags.deleteFailed': 'Some tag removals failed',
+        'tags.rename': 'Rename tag',
+        'tags.renamed': 'Tag renamed:',
+        'tags.renameFailed': 'Some tag renames failed',
         'trash.confirmDelete': 'Sure? Delete forever',
         'trash.title': 'Trash',
         'trash.back': 'Back to notes',
@@ -211,6 +214,9 @@ window.__ModuleLoader__.load({
         'tags.deleteTag': '删除标签',
         'tags.deletedEverywhere': '已从所有便签移除标签：',
         'tags.deleteFailed': '部分标签删除失败',
+        'tags.rename': '重命名标签',
+        'tags.renamed': '已重命名标签：',
+        'tags.renameFailed': '部分标签重命名失败',
         'trash.confirmDelete': '确认彻底删除？',
         'trash.title': '回收站',
         'trash.back': '返回便签',
@@ -322,7 +328,7 @@ window.__ModuleLoader__.load({
 
     /** Panel styles: theme tokens only, so light and dark both follow the shell. */
     const CSS = `
-    .dsh-sp{display:flex;justify-content:center;height:100%;min-height:0;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-family:inherit;--dsh-sp-accent:var(--dsh-sp-accent);--dsh-sp-accent-text:light-dark(#2a5fd0,#8fb0ff);--dsh-sp-ease:cubic-bezier(.2,0,0,1)}
+    .dsh-sp{display:flex;justify-content:center;height:100%;min-height:0;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-family:inherit;--dsh-sp-accent:light-dark(#3574f0,#7da4ff);--dsh-sp-accent-text:light-dark(#2a5fd0,#8fb0ff);--dsh-sp-ease:cubic-bezier(.2,0,0,1)}
     .dsh-sp button:active:not(:disabled){transform:translateY(1px)}
     @media (prefers-reduced-motion:reduce){.dsh-sp *,.dsh-sp *::before,.dsh-sp *::after{transition:none!important;animation:none!important}}
     .dsh-sp__cols{display:flex;gap:16px;flex:1;min-height:0}
@@ -462,17 +468,17 @@ window.__ModuleLoader__.load({
 .dsh-sp__note{border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);border-radius:12px;padding:8px 12px 10px;transition:border-color .1s var(--dsh-sp-ease)}
 .dsh-sp__note:hover{border-color:var(--dsh-sp-accent)}
 .dsh-sp__pinnedFlag{display:inline-flex;align-items:center;gap:3px;font-size:12px;color:var(--dsh-sp-accent-text)}
-.dsh-sp__noteTools{display:flex;align-items:center;gap:2px;margin-left:auto;visibility:hidden;opacity:0;transition:opacity .12s ease}
-.dsh-sp__note:hover .dsh-sp__noteTools,.dsh-sp__note:focus-within .dsh-sp__noteTools{visibility:visible;opacity:1}
-@media (hover:none){.dsh-sp__noteTools{visibility:visible;opacity:1;transition:none}}
+.dsh-sp__noteTools{display:flex;align-items:center;gap:2px;margin-left:auto;opacity:.4;transition:opacity .1s var(--dsh-sp-ease)}
+.dsh-sp__note:hover .dsh-sp__noteTools,.dsh-sp__note:focus-within .dsh-sp__noteTools{opacity:1}
+@media (hover:none){.dsh-sp__noteTools{opacity:1;transition:none}}
     .dsh-sp__note[data-active="true"]{border-color:var(--dsh-sp-accent)}
 .dsh-sp__note[data-cursor="true"]{outline:2px solid var(--dsh-sp-accent);outline-offset:-2px}
 .dsh-sp__note.dsh-sp__note--pinned,.dsh-sp__note.dsh-sp__note--pinned[data-active="true"]{border-color:var(--dsh-sp-accent);background:color-mix(in srgb,var(--dsh-sp-accent) 5%,transparent)}
 .dsh-sp__noteTop{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;min-height:24px}
 .dsh-sp__noteTime{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);white-space:nowrap;letter-spacing:.01em}
-.dsh-sp__noteTools{display:flex;align-items:center;gap:2px;margin-left:auto;visibility:hidden;opacity:0;transition:opacity .12s ease}
-.dsh-sp__note:hover .dsh-sp__noteTools,.dsh-sp__note:focus-within .dsh-sp__noteTools{visibility:visible;opacity:1}
-@media (hover:none){.dsh-sp__noteTools{visibility:visible;opacity:1;transition:none}}
+.dsh-sp__noteTools{display:flex;align-items:center;gap:2px;margin-left:auto;opacity:.4;transition:opacity .1s var(--dsh-sp-ease)}
+.dsh-sp__note:hover .dsh-sp__noteTools,.dsh-sp__note:focus-within .dsh-sp__noteTools{opacity:1}
+@media (hover:none){.dsh-sp__noteTools{opacity:1;transition:none}}
 .dsh-sp__groupHead{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dsw-alias-label-secondary);margin:8px 0 0;letter-spacing:.02em}
 .dsh-sp__groupHead::after{content:'';flex:1;height:1px;background:var(--dsw-alias-border-l1)}
 .dsh-sp__noteBtn{display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:28px;border:none;background:transparent;color:var(--dsw-alias-label-secondary);border-radius:7px;cursor:pointer;padding:0 4px;font-size:12px;font-family:inherit;line-height:1}
@@ -484,6 +490,7 @@ window.__ModuleLoader__.load({
 .dsh-sp__noteOpen{display:block;width:100%;text-align:left;border:none;background:transparent;padding:0;color:var(--dsw-alias-label-primary);cursor:pointer;font-family:inherit}
 .dsh-sp__noteOpen:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px;border-radius:6px}
 .dsh-sp__noteText{margin:0;font-size:13px;line-height:1.65;white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.dsh-sp__noteTitle{font-weight:600;color:var(--dsw-alias-label-primary)}
 .dsh-sp__noteText mark.dsh-sp__hit,.dsh-sp__noteTag mark.dsh-sp__hit{background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label);border-radius:3px;padding:0 1px}
 .dsh-sp__noteText[data-empty="true"]{color:var(--dsw-alias-label-secondary);font-style:italic}
 .dsh-sp__noteAttach{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:7px}
@@ -506,8 +513,12 @@ window.__ModuleLoader__.load({
     .dsh-sp__filterTag[data-active="true"]{border-color:var(--dsh-sp-accent);background:var(--dsw-alias-bg-layer-2)}
     .dsh-sp__filterTag .dsh-sp__filter{border:none;background:transparent;padding:1px 4px 1px 10px}
     .dsh-sp__filterTag .dsh-sp__filter:hover{background:transparent;border:none}
-    .dsh-sp__tagDel{border:none;background:transparent;color:var(--dsw-alias-label-secondary);padding:1px 9px 1px 2px;font-size:12px;line-height:1.6;cursor:pointer;opacity:0;transition:opacity .12s ease}
-    .dsh-sp__filterTag:hover .dsh-sp__tagDel{opacity:1}
+    .dsh-sp__tagDel{border:none;background:transparent;color:var(--dsw-alias-label-secondary);padding:1px 9px 1px 2px;font-size:12px;line-height:1.6;cursor:pointer;opacity:.4;transition:opacity .1s var(--dsh-sp-ease)}
+    .dsh-sp__tagRenameBtn{border:none;background:transparent;color:var(--dsw-alias-label-secondary);padding:1px 2px 1px 6px;font-size:12px;line-height:1.6;cursor:pointer;opacity:.4;transition:opacity .1s var(--dsh-sp-ease)}
+    .dsh-sp__filterTag:hover .dsh-sp__tagDel,.dsh-sp__filterTag:hover .dsh-sp__tagRenameBtn,.dsh-sp__filterTag:focus-within .dsh-sp__tagDel,.dsh-sp__filterTag:focus-within .dsh-sp__tagRenameBtn{opacity:1}
+    @media (hover:none){.dsh-sp__tagDel,.dsh-sp__tagRenameBtn{opacity:1;transition:none}}
+    .dsh-sp__tagRenameBtn:hover{color:var(--dsh-sp-accent-text)}
+    .dsh-sp__tagRenameInput{flex:1;min-width:0;width:90px;border:none;background:transparent;color:var(--dsw-alias-label-primary);font-family:inherit;font-size:12px;line-height:1.5;outline:1px solid var(--dsh-sp-accent);border-radius:4px;padding:1px 4px}
     .dsh-sp__tagDel:hover{color:var(--dsw-alias-state-error-primary)}
     .dsh-sp__tile[data-confirm="true"]{border-color:var(--dsw-alias-state-error-primary)}
     .dsh-sp__tileRemove[data-confirm="true"]{background:var(--dsw-alias-state-error-primary);color:#fff}
@@ -824,27 +835,73 @@ window.__ModuleLoader__.load({
      */
     function highlightNodes(chunk, needle, keyBase) {
       const source = String(chunk);
-      const target = typeof needle === 'string' ? needle.trim() : '';
-      if (target === '') return [source];
+      const terms = Array.isArray(needle)
+        ? needle
+        : (typeof needle === 'string' && needle.trim() !== '' ? [needle.trim()] : []);
+      if (terms.length === 0) return [source];
       // Match on the width-folded text when folding keeps the length, so a
       // half-width query highlights full-width text; a length-changing fold
       // cannot index the source, and that chunk falls back to case-folding.
       const folded = foldText(source);
       const flat = folded.length === source.length;
       const haystack = flat ? folded : source.toLowerCase();
-      const probe = flat ? foldText(target) : target.toLowerCase();
+      const spans = [];
+      for (const term of terms) {
+        const probe = (flat ? foldText(term) : String(term).toLowerCase()).trim();
+        if (probe === '') continue;
+        let at = haystack.indexOf(probe);
+        while (at >= 0) {
+          spans.push([at, at + probe.length]);
+          at = haystack.indexOf(probe, at + probe.length);
+        }
+      }
+      if (spans.length === 0) return [source];
+      spans.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
       const parts = [];
       let cursor = 0;
-      let at = haystack.indexOf(probe);
       let count = 0;
-      while (at >= 0) {
-        if (at > cursor) parts.push(source.slice(cursor, at));
-        parts.push(h('mark', { key: `${keyBase}-${count++}`, className: 'dsh-sp__hit' }, source.slice(at, at + probe.length)));
-        cursor = at + probe.length;
-        at = haystack.indexOf(probe, cursor);
+      for (const [from, to] of spans) {
+        if (from < cursor) continue;
+        if (from > cursor) parts.push(source.slice(cursor, from));
+        parts.push(h('mark', { key: `${keyBase}-${count++}`, className: 'dsh-sp__hit' }, source.slice(from, to)));
+        cursor = to;
       }
       if (cursor < source.length) parts.push(source.slice(cursor));
       return parts;
+    }
+
+    /** HTML-escaped text with <mark> spans around every search term. Terms
+     * match on the width-folded text when folding keeps the length; any
+     * length-changing fold falls back to plain escaping for that text.
+     */
+    function highlightTerms(source, terms) {
+      const text = String(source);
+      const list = Array.isArray(terms) ? terms : [];
+      if (list.length === 0) return esc(text);
+      const folded = foldText(text);
+      if (folded.length !== text.length) return esc(text);
+      const spans = [];
+      for (const term of list) {
+        const probe = foldText(term);
+        if (probe === '') continue;
+        let at = folded.indexOf(probe);
+        while (at >= 0) {
+          spans.push([at, at + probe.length]);
+          at = folded.indexOf(probe, at + probe.length);
+        }
+      }
+      if (spans.length === 0) return esc(text);
+      spans.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+      const parts = [];
+      let cursor = 0;
+      for (const [from, to] of spans) {
+        if (from < cursor) continue;
+        if (from > cursor) parts.push(esc(text.slice(cursor, from)));
+        parts.push('<mark>' + esc(text.slice(from, to)) + '</mark>');
+        cursor = to;
+      }
+      if (cursor < text.length) parts.push(esc(text.slice(cursor)));
+      return parts.join('');
     }
 
     /** Width- and case-insensitive search form. NFKC folds full-width letters,
@@ -1318,6 +1375,24 @@ window.__ModuleLoader__.load({
         .replace(/\*([^*]+)\*/g, '$1')).join('\n');
     }
 
+    /** A card shows its first few lines only; a log paste can run to a million characters. */
+    const PREVIEW_CHARS = 2000;
+
+    /**
+     * The head of a note's text, cut at a line boundary when there is one.
+     * Cards, trash cards, the to-do group headers and the collapsed history
+     * rows are built from this instead of the full text, so what they cost to
+     * render does not grow with the note — and neither does typing, since
+     * every keystroke re-renders the feed.
+     */
+    function previewText(text) {
+      const source = String(text);
+      if (source.length <= PREVIEW_CHARS) return source;
+      const head = source.slice(0, PREVIEW_CHARS);
+      const lineEnd = head.lastIndexOf('\n');
+      return lineEnd > 0 ? head.slice(0, lineEnd) : head;
+    }
+
     const TASK_LINE_PATTERN = /^\s*[-*]\s+\[([ xX])\]\s?(.*)$/;
 
     /** Every `- [ ]` / `- [x]` task line of a note, in source order. */
@@ -1333,7 +1408,7 @@ window.__ModuleLoader__.load({
 
     /** First non-task line of the note, as the group header in the to-do view. */
     function excerptOf(note) {
-      const first = toPlainExcerpt(note.text).split('\n').find((line) => line.trim() !== '');
+      const first = toPlainExcerpt(previewText(note.text)).split('\n').find((line) => line.trim() !== '');
       return first ? (first.length > 60 ? first.slice(0, 60) + '…' : first) : '';
     }
 
@@ -1352,35 +1427,43 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Split the search box into a text needle plus time-window tokens:
+     * Split the search box into match terms plus time-window tokens:
      * `after:7d` / `after:2026-11-01` / `before:30d` / `before:2026-12-31`.
-     * Unknown tokens stay in the needle so ordinary searches are unaffected.
+     * A `"quoted phrase"` is one term, spaces included; unquoted words are
+     * separate terms and every term must match (AND). Unknown tokens stay
+     * as terms so ordinary searches are unaffected.
      */
     function parseQuery(raw) {
-      let needle = '';
       let after = 0;
       let before = 0;
-      for (const token of String(raw).split(/\s+/)) {
-        const match = /^(after|before):(.+)$/i.exec(token);
-        if (match === null) {
-          needle += (needle === '' ? '' : ' ') + token;
+      const terms = [];
+      const termRe = /"([^"]*)"|(\S+)/g;
+      let match;
+      while ((match = termRe.exec(String(raw)))) {
+        const token = match[1] !== undefined ? match[1] : match[2];
+        const timeMatch = /^(after|before):(.+)$/i.exec(token);
+        if (timeMatch !== null) {
+          const isAfter = timeMatch[1].toLowerCase() === 'after';
+          const value = timeMatch[2].toLowerCase();
+          const relative = /^(\d+)([dwm])$/.exec(value);
+          const absolute = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+          if (relative !== null) {
+            const unit = relative[2] === 'd' ? 86400000 : relative[2] === 'w' ? 604800000 : 2592000000;
+            const moment = Date.now() - Number(relative[1]) * unit;
+            if (isAfter) after = moment;
+            else before = moment;
+          } else if (absolute !== null) {
+            if (isAfter) after = new Date(absolute[1] + '-' + absolute[2] + '-' + absolute[3] + 'T00:00:00').getTime();
+            else before = new Date(absolute[1] + '-' + absolute[2] + '-' + absolute[3] + 'T23:59:59.999').getTime();
+          } else {
+            terms.push(token);
+          }
           continue;
         }
-        const isAfter = match[1].toLowerCase() === 'after';
-        const value = match[2].toLowerCase();
-        const relative = /^(\d+)([dwm])$/.exec(value);
-        const absolute = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-        if (relative !== null) {
-          const unit = relative[2] === 'd' ? 86400000 : relative[2] === 'w' ? 604800000 : 2592000000;
-          const moment = Date.now() - Number(relative[1]) * unit;
-          if (isAfter) after = moment;
-          else before = moment;
-        } else if (absolute !== null) {
-          if (isAfter) after = new Date(absolute[1] + '-' + absolute[2] + '-' + absolute[3] + 'T00:00:00').getTime();
-          else before = new Date(absolute[1] + '-' + absolute[2] + '-' + absolute[3] + 'T23:59:59.999').getTime();
-        }
+        const term = token.replace(/^"+|"+$/g, '');
+        if (term.trim() !== '' && !terms.includes(term)) terms.push(term);
       }
-      return { needle: needle.trim(), after, before };
+      return { terms, needle: terms.join(' '), after, before };
     }
 
     // ---------------------------------------------------------------------
@@ -1612,6 +1695,11 @@ window.__ModuleLoader__.load({
       });
     }
 
+    /** Whether the Host will never accept this item, however often it is retried. */
+    function isPermanentRejection(error) {
+      return error?.status === 400 || error?.status === 413;
+    }
+
     async function migrateLegacyNotes() {
       try {
         if (window.localStorage.getItem(MIGRATION_FLAG) === '1') return;
@@ -1620,6 +1708,7 @@ window.__ModuleLoader__.load({
           return;
         }
         const db = await openLegacyDb();
+        let stranded = 0;
         try {
           const notes = await legacyGetAll(db, 'notes');
           const hasFiles = db.objectStoreNames.contains('files');
@@ -1633,21 +1722,37 @@ window.__ModuleLoader__.load({
                 const file = new File([blob], attachment.name || 'attachment', { type: attachment.type || blob.type || '' });
                 const uploaded = await uploadAttachment(file);
                 attachments.push({ ...uploaded, kind: typeof attachment.kind === 'string' ? attachment.kind : uploaded.kind });
-              } catch {}
+              } catch (error) {
+                // An attachment the Host will not take (over 25 MB, say) is
+                // left behind rather than lost; anything transient aborts the
+                // migration so it runs again next time.
+                if (!isPermanentRejection(error)) throw error;
+                stranded += 1;
+              }
             }
-            await saveNoteRemote({
-              id: note.id,
-              text: typeof note.text === 'string' ? note.text : '',
-              pinned: note.pinned === true,
-              createdAt: Number(note.createdAt) || Date.now(),
-              updatedAt: Number(note.updatedAt) || Date.now(),
-              attachments,
-            });
+            try {
+              await saveNoteRemote({
+                id: note.id,
+                text: typeof note.text === 'string' ? note.text : '',
+                pinned: note.pinned === true,
+                createdAt: Number(note.createdAt) || Date.now(),
+                updatedAt: Number(note.updatedAt) || Date.now(),
+                attachments,
+              });
+            } catch (error) {
+              // Same split: a note the Host refuses for good (over the text
+              // cap) stays in the legacy store instead of blocking the rest.
+              if (!isPermanentRejection(error)) throw error;
+              stranded += 1;
+            }
           }
         } finally {
           db.close();
         }
-        window.indexedDB.deleteDatabase(LEGACY_DB);
+        // The legacy store is dropped only once everything came across; what
+        // it could not take stays there, kept and out of the way.
+        if (stranded === 0) window.indexedDB.deleteDatabase(LEGACY_DB);
+        if (stranded > 0) console.warn(`[scratchpad] ${stranded} legacy item(s) were not migrated and remain in the browser-local store`);
         window.localStorage.setItem(MIGRATION_FLAG, '1');
       } catch (error) {
         console.warn('[scratchpad] could not migrate the browser-local notes; they are left untouched', error);
@@ -2184,9 +2289,14 @@ window.__ModuleLoader__.load({
     // Note card
     // ---------------------------------------------------------------------
 
-    function NoteCard({ note, active, cursor, confirming, query, t, selectMode, selected, onToggleSelect, onOpen, onOpenAttachment, onExport, onArchive, onTogglePin, onRequestDelete, onSend }) {
-      const needle = typeof query === 'string' ? query.trim() : '';
-      const preview = toPlainExcerpt(note.text).trim();
+    function NoteCard({ note, active, cursor, confirming, terms, t, selectMode, selected, onToggleSelect, onOpen, onOpenAttachment, onExport, onArchive, onTogglePin, onRequestDelete, onSend }) {
+      const previewLines = toPlainExcerpt(previewText(note.text)).trim().split('\n');
+      const firstLine = previewLines[0] ?? '';
+      const bodyText = previewLines.slice(1).join('\n');
+      // A short first line over a body reads as the note's title; list, quote
+      // and fence lines stay plain so structure markers keep their meaning.
+      const titleLine = bodyText.trim() !== '' && firstLine.trim() !== ''
+        && [...firstLine].length <= 60 && !/^(\s*([-*+]|\d+[.)])\s|\s*>|```)/.test(firstLine) ? firstLine : null;
       return h('article', { className: 'dsh-sp__note' + (note.pinned ? ' dsh-sp__note--pinned' : ''), 'data-active': active ? 'true' : 'false', 'data-cursor': cursor ? 'true' : 'false', 'data-selected': selected ? 'true' : 'false' },
         h('div', { className: 'dsh-sp__noteTop' },
           selectMode ? h('input', {
@@ -2254,12 +2364,16 @@ window.__ModuleLoader__.load({
         },
         h('span', {
           className: 'dsh-sp__noteText',
-          'data-empty': preview ? 'false' : 'true',
-        }, preview ? renderInline(preview, needle) : t('note.untitled')),
+          'data-empty': previewLines.join('').trim() !== '' ? 'false' : 'true',
+        }, previewLines.join('').trim() !== ''
+          ? (titleLine
+            ? [h('span', { className: 'dsh-sp__noteTitle' }, renderInline(titleLine, terms)), '\n', ...renderInline(bodyText, terms)]
+            : renderInline(previewLines.join('\n'), terms))
+          : t('note.untitled')),
         note.attachments.length > 0 ? h('span', { className: 'dsh-sp__noteAttach' },
           note.attachments.map((attachment) => h(NoteThumb, { key: attachment.id, attachment, onOpen: (item) => onOpenAttachment(item, note.attachments) }))) : null,
         note.tags.length > 0 ? h('span', { className: 'dsh-sp__noteTags' },
-          note.tags.map((tag) => h('span', { key: tag, className: 'dsh-sp__noteTag' }, highlightNodes(`#${tag}`, needle, `tag-${tag}`)))) : null));
+          note.tags.map((tag) => h('span', { key: tag, className: 'dsh-sp__noteTag' }, highlightNodes(`#${tag}`, terms, `tag-${tag}`)))) : null));
     }
 
     function UnarchiveIcon() {
@@ -2269,13 +2383,16 @@ window.__ModuleLoader__.load({
         h('rect', { x: 4.5, y: 14.5, width: 15, height: 6, rx: 2 }));
     }
 
-    function ArchiveCard({ note, query, t, onRestore, onDelete }) {
-      const needle = typeof query === 'string' ? query.trim() : '';
-      const preview = toPlainExcerpt(note.text).trim();
+    function ArchiveCard({ note, terms, t, onRestore, onDelete }) {
+      const previewLines = toPlainExcerpt(previewText(note.text)).trim().split('\n');
+      const firstLine = previewLines[0] ?? '';
+      const bodyText = previewLines.slice(1).join('\n');
+      const titleLine = bodyText.trim() !== '' && firstLine.trim() !== ''
+        && [...firstLine].length <= 60 && !/^(\s*([-*+]|\d+[.)])\s|\s*>|```)/.test(firstLine) ? firstLine : null;
       return h('article', { className: 'dsh-sp__note' },
         h('div', { className: 'dsh-sp__noteTop' },
           h('time', { className: 'dsh-sp__noteTime', dateTime: new Date(note.archivedAt || 0).toISOString() }, formatTime(note.archivedAt || note.updatedAt)),
-          h('div', { className: 'dsh-sp__noteTools', style: { visibility: 'visible', opacity: 1 } },
+          h('div', { className: 'dsh-sp__noteTools', style: { opacity: 1 } },
             h('button', {
               type: 'button',
               className: 'dsh-sp__noteBtn',
@@ -2293,14 +2410,18 @@ window.__ModuleLoader__.load({
             }, h(TrashIcon, null)))),
         h('span', {
           className: 'dsh-sp__noteText',
-          'data-empty': preview ? 'false' : 'true',
-        }, preview ? renderInline(preview, needle) : t('note.untitled')),
+          'data-empty': previewLines.join('').trim() !== '' ? 'false' : 'true',
+        }, previewLines.join('').trim() !== ''
+          ? (titleLine
+            ? [h('span', { className: 'dsh-sp__noteTitle' }, renderInline(titleLine, terms)), '\n', ...renderInline(bodyText, terms)]
+            : renderInline(previewLines.join('\n'), terms))
+          : t('note.untitled')),
         note.tags.length > 0 ? h('span', { className: 'dsh-sp__noteTags' },
-          note.tags.map((tag) => h('span', { key: tag, className: 'dsh-sp__noteTag' }, highlightNodes('#' + tag, needle, 'tag-' + tag)))) : null);
+          note.tags.map((tag) => h('span', { key: tag, className: 'dsh-sp__noteTag' }, highlightNodes('#' + tag, terms, 'tag-' + tag)))) : null);
     }
 
     function TrashCard({ note, confirming, t, onRestore, onDeleteForever }) {
-      const preview = toPlainExcerpt(note.text).trim();
+      const preview = toPlainExcerpt(previewText(note.text)).trim();
       const daysLeft = Math.max(1, Math.ceil(((note.deletedAt || 0) + TRASH_RETENTION_MS - Date.now()) / 86400000));
       const meta = [formatTime(note.deletedAt), t('trash.expiresPrefix') + ' ' + daysLeft + ' ' + t('trash.expiresSuffix')].join(' · ');
       return h('article', { className: 'dsh-sp__note' },
@@ -2383,6 +2504,9 @@ window.__ModuleLoader__.load({
       const [selectMode, setSelectMode] = useState(false);
       const [selectedIds, setSelectedIds] = useState(new Set());
       const [bulkTag, setBulkTag] = useState('');
+      /** Inline rename of a tag from the filter chips (applies to every note). */
+      const [renamingTag, setRenamingTag] = useState(null);
+      const [renameValue, setRenameValue] = useState('');
       const [previewMode, setPreviewMode] = useState(false);
       const [importing, setImporting] = useState(false);
       /** Staged import awaiting the merge-impact confirmation. */
@@ -2450,12 +2574,14 @@ window.__ModuleLoader__.load({
         const note = pendingRef.current ?? (checkpoint === true ? editorRef.current : null);
         pendingRef.current = null;
         if (!note) return true;
-        // A fully emptied note (no text, tags or attachments) holds nothing:
-        // drop the row instead of persisting a blank card.
+        // A fully emptied note (no text, tags or attachments) holds nothing.
         const blank = note.text.trim() === '' && note.attachments.length === 0 && note.tags.length === 0;
         if (blank && note.id) {
-          // Nothing in it — hard-delete so the trash stays clean too.
-          void deleteNoteRemote(note.id, true).catch(() => {});
+          // One that never reached the Host is simply dropped, so the trash
+          // stays clean. One that was stored goes to the trash like any other
+          // delete: blanking a note is how you clear it to rewrite, and its
+          // text and history must stay recoverable.
+          const wasStored = baseRef.current !== 0;
           setNotes((previous) => previous.filter((item) => item.id !== note.id));
           if (editorRef.current.id === note.id) {
             dirtyRef.current = false;
@@ -2466,6 +2592,25 @@ window.__ModuleLoader__.load({
           window.clearTimeout(draftTimerRef.current);
           clearDraft();
           setSaveState('idle');
+          if (wasStored) {
+            void deleteNoteRemote(note.id)
+              .then(() => fetchSnapshot())
+              .then((snapshot) => {
+                const deletedNow = sortByDeleted(snapshot.trashed || []);
+                setTrashed(deletedNow);
+                revisionRef.current = Math.max(revisionRef.current, snapshot.revision);
+                const deleted = deletedNow.find((item) => item.id === note.id);
+                if (deleted) {
+                  // Same undo banner as a card delete, so a blank is one click from back.
+                  setTrash({ note: deleted });
+                  window.clearTimeout(trashTimerRef.current);
+                  trashTimerRef.current = window.setTimeout(() => setTrash(null), UNDO_DELAY_MS);
+                }
+              })
+              .catch(() => {});
+          } else {
+            void deleteNoteRemote(note.id, true).catch(() => {});
+          }
           return true;
         }
         if (!note.id) {
@@ -3688,6 +3833,50 @@ window.__ModuleLoader__.load({
         })();
       }, [notes, archived, applyToNotes, updateEditor, t, selectedTag]);
 
+      /** Rename a tag on every note that carries it (409s rebase and retry). */
+      const renameTagEverywhere = useCallback((tag, nextName) => {
+        const target = String(nextName).replace(/\s+/g, ' ').trim();
+        setRenamingTag(null);
+        if (target === '' || target.toLowerCase() === tag.toLowerCase()) return;
+        const targets = [...notes, ...archived].filter((item) => item.tags.includes(tag));
+        if (targets.length === 0) return;
+        void (async () => {
+          let failed = 0;
+          let renamed = 0;
+          for (const targetNote of targets) {
+            let current = targetNote;
+            for (let tries = 2; tries >= 0; tries -= 1) {
+              try {
+                const next = copyOf(current);
+                const exists = next.tags.some((item) => item.toLowerCase() === target.toLowerCase());
+                next.tags = exists
+                  ? next.tags.filter((item) => item !== tag)
+                  : next.tags.map((item) => (item === tag ? target : item));
+                next.updatedAt = Date.now();
+                const body = await saveNoteRemote(next, current.updatedAt);
+                applyToNotes(body.note);
+                revisionRef.current = Math.max(revisionRef.current, body.revision || 0);
+                if (editorRef.current.id === current.id && !dirtyRef.current) {
+                  updateEditor(copyOf(body.note));
+                  baseRef.current = body.note.updatedAt;
+                }
+                renamed += 1;
+                break;
+              } catch (error) {
+                const storedNote = error?.status === 409 ? error.body?.note : null;
+                if (storedNote && tries > 0) { current = storedNote; continue; }
+                failed += 1;
+                break;
+              }
+            }
+          }
+          setNotice(failed > 0
+            ? t('tags.renameFailed') + ' ×' + failed
+            : t('tags.renamed') + ' ' + tag + ' → ' + target + ' · ' + renamed);
+          if (selectedTag === tag) setSelectedTag(target);
+        })();
+      }, [notes, archived, applyToNotes, updateEditor, t, selectedTag]);
+
       const allTags = useMemo(() => {
         const counts = new Map();
         for (const note of notes) {
@@ -3700,30 +3889,33 @@ window.__ModuleLoader__.load({
         if (selectedTag !== '' && !allTags.some(([tag]) => tag === selectedTag)) setSelectedTag('');
       }, [allTags, selectedTag]);
 
-      const visibleNotes = useMemo(() => {
-        const parsed = parseQuery(query);
-        const needle = foldText(parsed.needle);
-        return notes
-          .filter((note) => selectedTag === '' || note.tags.includes(selectedTag))
-          .filter((note) => (parsed.after === 0 || note.updatedAt >= parsed.after)
-            && (parsed.before === 0 || note.updatedAt <= parsed.before))
-          .filter((note) => needle === ''
-            || foldText(note.text).includes(needle)
-            || note.tags.some((tag) => foldText(tag).includes(needle))
-            || note.attachments.some((attachment) => foldText(attachment.name).includes(needle)));
-      }, [notes, query, selectedTag]);
+      /** Parsed search box: match terms (quoted phrases stay atomic) + time window. */
+      const parsedQuery = useMemo(() => parseQuery(query), [query]);
+      const termsMatch = useCallback((text, tags, names) => {
+        if (parsedQuery.terms.length === 0) return true;
+        return parsedQuery.terms.every((term) => {
+          const probe = foldText(term);
+          return foldText(text).includes(probe)
+            || (tags || []).some((tag) => foldText(tag).includes(probe))
+            || (names || []).some((name) => foldText(name).includes(probe));
+        });
+      }, [parsedQuery]);
+
+      const visibleNotes = useMemo(() => notes
+        .filter((note) => selectedTag === '' || note.tags.includes(selectedTag))
+        .filter((note) => (parsedQuery.after === 0 || note.updatedAt >= parsedQuery.after)
+          && (parsedQuery.before === 0 || note.updatedAt <= parsedQuery.before))
+        .filter((note) => termsMatch(
+          note.text,
+          note.tags,
+          note.attachments.map((attachment) => attachment.name),
+        )), [notes, parsedQuery, selectedTag, termsMatch]);
 
       /** Archive entries matching the search box (text/tags only). */
-      const archiveFiltered = useMemo(() => {
-        const parsed = parseQuery(query);
-        const needle = foldText(parsed.needle);
-        return archived
-          .filter((note) => (parsed.after === 0 || note.updatedAt >= parsed.after)
-            && (parsed.before === 0 || note.updatedAt <= parsed.before))
-          .filter((note) => needle === ''
-            || foldText(note.text).includes(needle)
-            || note.tags.some((tag) => foldText(tag).includes(needle)));
-      }, [archived, query]);
+      const archiveFiltered = useMemo(() => archived
+        .filter((note) => (parsedQuery.after === 0 || note.updatedAt >= parsedQuery.after)
+          && (parsedQuery.before === 0 || note.updatedAt <= parsedQuery.before))
+        .filter((note) => termsMatch(note.text, note.tags)), [archived, parsedQuery, termsMatch]);
 
       /** Total attachment bytes across all lists (rough disk-usage signal). */
       const attachmentBytes = useMemo(() => [...notes, ...archived, ...trashed].reduce(
@@ -3863,31 +4055,27 @@ window.__ModuleLoader__.load({
       ), [notes]);
 
       /** To-do roll-up groups: one per note that has tasks, newest note first. */
-      const todoGroups = useMemo(() => {
-        const parsed = parseQuery(query);
-        const needle = foldText(parsed.needle);
-        return notes
-          .filter((note) => selectedTag === '' || note.tags.includes(selectedTag))
-          .filter((note) => (parsed.after === 0 || note.updatedAt >= parsed.after)
-            && (parsed.before === 0 || note.updatedAt <= parsed.before))
-          .map((note) => ({ note, tasks: collectTasks(note).filter((task) => needle === '' || foldText(task.text).includes(needle)) }))
-          .filter((group) => group.tasks.length > 0)
-          .sort((left, right) => right.note.updatedAt - left.note.updatedAt);
-      }, [notes, query, selectedTag]);
+      const todoGroups = useMemo(() => notes
+        .filter((note) => selectedTag === '' || note.tags.includes(selectedTag))
+        .filter((note) => (parsedQuery.after === 0 || note.updatedAt >= parsedQuery.after)
+          && (parsedQuery.before === 0 || note.updatedAt <= parsedQuery.before))
+        .map((note) => ({
+          note,
+          tasks: collectTasks(note).filter((task) => termsMatch(task.text)),
+        }))
+        .filter((group) => group.tasks.length > 0)
+        .sort((left, right) => right.note.updatedAt - left.note.updatedAt),
+      [notes, parsedQuery, selectedTag, termsMatch]);
 
       // 搜索在主列表无结果时，检查归档里是否有同样的词——防「便签丢了」恐慌。
       // (Top-level hook: conditional placement broke the hooks order → blank panel.)
       const archiveMatches = useMemo(() => {
-        const parsed = parseQuery(query);
-        const needle = foldText(parsed.needle);
-        if (needle === '') return [];
+        if (parsedQuery.terms.length === 0) return [];
         return archived
-          .filter((note) => (parsed.after === 0 || note.updatedAt >= parsed.after)
-            && (parsed.before === 0 || note.updatedAt <= parsed.before))
-          .filter((note) => needle === ''
-            || foldText(note.text).includes(needle)
-            || note.tags.some((tag) => foldText(tag).includes(needle)));
-      }, [archived, query]);
+          .filter((note) => (parsedQuery.after === 0 || note.updatedAt >= parsedQuery.after)
+            && (parsedQuery.before === 0 || note.updatedAt <= parsedQuery.before))
+          .filter((note) => termsMatch(note.text, note.tags));
+      }, [archived, parsedQuery, termsMatch]);
 
       const statusLabel = (() => {
         if (saveState === 'saving') return t('editor.saving');
@@ -4027,20 +4215,26 @@ window.__ModuleLoader__.load({
             ? h('span', { className: 'dsh-sp__previewEmpty' }, t('panel.loading'))
             : historyItems.length === 0
               ? h('span', { className: 'dsh-sp__previewEmpty' }, t('history.empty'))
-              : historyItems.map((entry, index) => h('div', { key: entry.updatedAt + '-' + index, className: 'dsh-sp__historyItem' },
-                h('div', { className: 'dsh-sp__historyMeta' },
-                  h('time', { dateTime: new Date(entry.updatedAt).toISOString() }, formatTime(entry.updatedAt)),
-                  h('button', {
-                    type: 'button',
-                    className: 'dsh-sp__textBtn',
-                    onClick: () => restoreHistoryVersion(entry),
-                  }, t('history.restore'))),
-                h('div', {
-                className: 'dsh-sp__historyText',
-                'data-expanded': expandedHistory === entry.updatedAt + '-' + index ? 'true' : 'false',
-                title: t('history.toggle'),
-                onClick: () => setExpandedHistory(expandedHistory === entry.updatedAt + '-' + index ? null : entry.updatedAt + '-' + index),
-              }, toPlainExcerpt(entry.text).trim() || t('note.untitled'))))));
+              : historyItems.map((entry, index) => {
+                const key = entry.updatedAt + '-' + index;
+                // A collapsed row is clamped to four lines, so only the head
+                // is worth building; the expanded row shows the whole text.
+                const text = toPlainExcerpt(expandedHistory === key ? entry.text : previewText(entry.text)).trim();
+                return h('div', { key, className: 'dsh-sp__historyItem' },
+                  h('div', { className: 'dsh-sp__historyMeta' },
+                    h('time', { dateTime: new Date(entry.updatedAt).toISOString() }, formatTime(entry.updatedAt)),
+                    h('button', {
+                      type: 'button',
+                      className: 'dsh-sp__textBtn',
+                      onClick: () => restoreHistoryVersion(entry),
+                    }, t('history.restore'))),
+                  h('div', {
+                    className: 'dsh-sp__historyText',
+                    'data-expanded': expandedHistory === key ? 'true' : 'false',
+                    title: t('history.toggle'),
+                    onClick: () => setExpandedHistory(expandedHistory === key ? null : key),
+                  }, text || t('note.untitled')));
+              })));
 
       const editorBody = historyOpen && editor.id ? historyBody : previewMode
         ? h('div', {
@@ -4049,7 +4243,7 @@ window.__ModuleLoader__.load({
           'aria-label': t('editor.preview'),
         }, editor.text.trim() === ''
           ? h('span', { className: 'dsh-sp__previewEmpty' }, t('editor.emptyPreview'))
-          : renderMarkdown(editor.text, toggleTask, t('editor.task'), t('editor.copyCode'), parseQuery(query).needle))
+          : renderMarkdown(editor.text, toggleTask, t('editor.task'), t('editor.copyCode'), parsedQuery.terms))
         : h('textarea', {
           ref: textareaRef,
           className: 'dsh-sp__textarea',
@@ -4297,6 +4491,8 @@ window.__ModuleLoader__.load({
             }, t('note.send'))));
         }
         if (allTags.length > 0) {
+          // Each tag chip carries its rename and delete tools at rest, faint
+          // like the card tools, so they can be found without hunting.
           feedChildren.push(h('div', {
             className: 'dsh-sp__filters',
             role: 'group',
@@ -4309,6 +4505,19 @@ window.__ModuleLoader__.load({
             onClick: () => setSelectedTag(''),
           }, t('tags.all') + ' ' + notes.length),
           allTags.map(([tag, count]) => h('span', { key: tag, className: 'dsh-sp__filterTag', 'data-active': selectedTag === tag ? 'true' : 'false' },
+            renamingTag === tag ? h('input', {
+              type: 'text',
+              className: 'dsh-sp__tagRenameInput',
+              value: renameValue,
+              autoFocus: true,
+              'aria-label': t('tags.rename') + ' ' + tag,
+              onChange: (event) => setRenameValue(event.target.value),
+              onKeyDown: (event) => {
+                if (event.key === 'Enter') { event.preventDefault(); renameTagEverywhere(tag, renameValue); }
+                if (event.key === 'Escape') { event.preventDefault(); setRenamingTag(null); }
+              },
+              onBlur: () => renameTagEverywhere(tag, renameValue),
+            }) : [
             h('button', {
               type: 'button',
               className: 'dsh-sp__filter',
@@ -4317,11 +4526,18 @@ window.__ModuleLoader__.load({
             }, tag + ' ' + count),
             h('button', {
               type: 'button',
+              className: 'dsh-sp__tagRenameBtn',
+              'aria-label': t('tags.rename') + ' ' + tag,
+              title: t('tags.rename'),
+              onClick: () => { setRenamingTag(tag); setRenameValue(tag); },
+            }, h(PencilIcon, { size: 11 })),
+            h('button', {
+              type: 'button',
               className: 'dsh-sp__tagDel',
               'aria-label': t('tags.deleteTag') + ' ' + tag,
               title: t('tags.deleteTag') + ' ' + tag,
               onClick: () => removeTagEverywhere(tag),
-            }, '×')))));
+            }, '×')]))));
         }
         feedChildren.push(h('input', {
           ref: importInputRef,
@@ -4357,6 +4573,7 @@ window.__ModuleLoader__.load({
         } else if (archiveView) {
           listArea.push(h('div', { className: 'dsh-sp__list' },
             archiveFiltered.map((note) => h(ArchiveCard, {
+              terms: parsedQuery.terms,
               key: note.id,
               note,
               query,
@@ -4400,7 +4617,7 @@ window.__ModuleLoader__.load({
                 onChange: () => toggleTaskInNote(group.note, task.lineIndex),
               }),
               h('span', { className: 'dsh-sp__mdTaskText', 'data-done': task.done ? 'true' : 'false' },
-                renderInline(task.text, query.trim())))));
+                renderInline(task.text, terms)))));
           if (groups.length > 0) {
             const withOpen = groups.filter((group) => group.open.length > 0);
             const withDone = groups.filter((group) => group.done.length > 0);
@@ -4443,7 +4660,7 @@ window.__ModuleLoader__.load({
                 active: editor.id === note.id,
                 cursor: cursorIndex >= 0 && visibleNotes[cursorIndex] === note,
                 confirming: confirmId === note.id,
-                query,
+                terms: parsedQuery.terms,
                 t,
                 selectMode,
                 selected: selectedIds.has(note.id),

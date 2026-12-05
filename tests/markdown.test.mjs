@@ -12,8 +12,8 @@ const slice = (startMarker, endMarker) => {
 const createElement = (type, props, ...children) => ({ type, props: props ?? {}, children });
 const build = new Function('h', `${slice('function highlightNodes', 'function toPlainExcerpt')}; return { renderInline, renderMarkdown, wrapMarkdown, toggleLinePrefix, htmlToMarkdown };`);
 const { renderInline, renderMarkdown, wrapMarkdown, toggleLinePrefix, htmlToMarkdown } = build(createElement);
-const keyboard = new Function(`${slice('function toPlainExcerpt', '// ---------------------------------------------------------------------\n    // Focus requests')}; return { toPlainExcerpt, cursorStep, isEditableTarget, parseQuery };`)();
-const { toPlainExcerpt: excerpt, cursorStep, isEditableTarget, parseQuery } = keyboard;
+const keyboard = new Function(`${slice('function toPlainExcerpt', '// ---------------------------------------------------------------------\n    // Focus requests')}; return { toPlainExcerpt, previewText, cursorStep, isEditableTarget, parseQuery };`)();
+const { toPlainExcerpt: excerpt, previewText, cursorStep, isEditableTarget, parseQuery } = keyboard;
 
 function assert(condition, message) {
   if (!condition) throw new Error(`assertion failed: ${message}`);
@@ -67,6 +67,14 @@ renderMarkdown(random, () => {}, 'Task');
 assert(true, 'parser terminates on edge-case and random input');
 
 assert(excerpt('- [x] done\n- [ ] open\n## Head') === '☑ done\n☐ open\nHead', 'card excerpt swaps markers for glyphs');
+
+// Cards are built from the head of a note, whatever its size.
+assert(previewText('short note') === 'short note', 'a short text is its own preview');
+const manyLines = 'first line\n' + 'line\n'.repeat(1000);
+const head = previewText(manyLines);
+assert(head === 'first line\n' + 'line\n'.repeat(396) + 'line',
+  'a long text is cut after its last complete line inside the head');
+assert(previewText('x'.repeat(5000)).length === 2000, 'one very long line is cut at the head limit');
 const inline = flatten(renderInline('a **b** `c` *d* e'));
 assert(inline.join('|') === 'a |strong|b| |code|c| |em|d| e', 'inline tokens map to elements');
 
@@ -176,5 +184,13 @@ const parsedAbs = parseQuery('报销 before:2026-12-01 after:2026-11-01');
 assert(parsedAbs.needle === '报销' && parsedAbs.after > 0 && parsedAbs.before > parsedAbs.after, 'absolute date tokens parse');
 const plainQ = parseQuery('just words here');
 assert(plainQ.needle === 'just words here' && plainQ.after === 0 && plainQ.before === 0, 'queries without tokens pass through');
+
+const quotedQ = parseQuery('"V4.1 发布" todo');
+assert(quotedQ.terms.length === 2 && quotedQ.terms[0] === 'V4.1 发布' && quotedQ.terms[1] === 'todo',
+  'a quoted phrase stays one term, spaces included');
+const andTerms = parseQuery('review tests');
+assert(andTerms.terms.length === 2 && andTerms.needle === 'review tests', 'unquoted words become separate AND terms');
+const strayQuotes = parseQuery('"unclosed phrase');
+assert(strayQuotes.terms.join(' ') === 'unclosed phrase', 'an unterminated quote still yields terms');
 
 console.log('markdown test passed');
