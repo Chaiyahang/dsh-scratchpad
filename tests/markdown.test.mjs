@@ -12,8 +12,8 @@ const slice = (startMarker, endMarker) => {
 const createElement = (type, props, ...children) => ({ type, props: props ?? {}, children });
 const build = new Function('h', `${slice('function highlightNodes', 'function toPlainExcerpt')}; return { renderInline, renderMarkdown, wrapMarkdown, toggleLinePrefix, htmlToMarkdown };`);
 const { renderInline, renderMarkdown, wrapMarkdown, toggleLinePrefix, htmlToMarkdown } = build(createElement);
-const keyboard = new Function(`${slice('function toPlainExcerpt', '// ---------------------------------------------------------------------\n    // Focus requests')}; return { toPlainExcerpt, previewText, cursorStep, isEditableTarget, parseQuery };`)();
-const { toPlainExcerpt: excerpt, previewText, cursorStep, isEditableTarget, parseQuery } = keyboard;
+const keyboard = new Function(`${slice('function toPlainExcerpt', '// ---------------------------------------------------------------------\n    // Focus requests')}; return { toPlainExcerpt, previewText, cursorStep, isEditableTarget, panelTakesDrag, isPrivateTag, applyPrivate, MAX_TAGS, parseQuery };`)();
+const { toPlainExcerpt: excerpt, previewText, cursorStep, isEditableTarget, panelTakesDrag, isPrivateTag, applyPrivate, MAX_TAGS, parseQuery } = keyboard;
 
 function assert(condition, message) {
   if (!condition) throw new Error(`assertion failed: ${message}`);
@@ -90,7 +90,13 @@ const labelled = renderInline('[label](https://example.com/x?y=1)').find((node) 
 assert(labelled && labelled.props.href === 'https://example.com/x?y=1' && flatten([labelled]).includes('label'),
   'markdown links render with their label');
 const hostile = renderInline('[x](javascript:alert(1)) [y](/relative) z');
-assert(!hostile.some((node) => node.type === 'a'), 'non-http(s)/mailto targets stay literal text');
+assert(!hostile.some((node) => node.type === 'a'), 'non-http(s) targets stay literal text');
+// mailto: is not an anchor anywhere: the desktop shell blocks that scheme, so
+// a link would look clickable and do nothing. Its label survives as text.
+const mail = renderInline('write to [Anne](mailto:anne@example.com) soon');
+assert(!mail.some((node) => node?.type === 'a') && flatten([mail]).join('').includes('Anne'), 'a mailto link renders as its label, not as a dead link');
+assert(htmlToMarkdown('<p>mail <a href="mailto:a@b.c">a@b.c</a> and <a href="https://x.y">site</a></p>').trim() === 'mail a@b.c and [site](https://x.y)',
+  'a pasted mailto link keeps only its text; an http link still converts');
 assert(renderInline('~~gone~~ kept').some((node) => node.type === 'del'), 'strikethrough renders');
 
 const emptyWrap = wrapMarkdown('abc', 1, 1, '**');
@@ -172,6 +178,33 @@ assert(isEditableTarget({ tagName: 'TEXTAREA' }) && isEditableTarget({ tagName: 
   && isEditableTarget({ tagName: 'DIV', isContentEditable: true }) && !isEditableTarget({ tagName: 'DIV' })
   && !isEditableTarget(null),
   'editable targets are detected so their keys are never hijacked');
+
+// Drag and drop: the panel claims every drag but plain text aimed at a text
+// field. A link left to the page would navigate away from the panel.
+const carries = (...types) => ({ types });
+assert(panelTakesDrag(carries('Files'), { tagName: 'DIV' }), 'a file drop is handled');
+assert(panelTakesDrag(carries('Files'), { tagName: 'TEXTAREA' }), 'a file dropped on the editor is handled too');
+assert(panelTakesDrag(carries('text/uri-list', 'text/plain'), { tagName: 'DIV' }), 'a link dropped on the panel is claimed, never left to navigate');
+assert(panelTakesDrag(undefined, { tagName: 'DIV' }), 'a drag that reports no types is claimed');
+assert(!panelTakesDrag(carries('text/plain'), { tagName: 'TEXTAREA' }), 'text dropped on the editor is inserted by the browser');
+assert(!panelTakesDrag(carries('text/plain'), { tagName: 'DIV', isContentEditable: true }), 'text dropped on a rich-text field is inserted by the browser');
+assert(!panelTakesDrag(carries('text/uri-list'), { tagName: 'TEXTAREA' }), 'a link dropped on the editor is left to the browser, which inserts it as text rather than navigating');
+
+// The private tag rule mirrors the Host's: width- and case-insensitive.
+assert(['私密', 'private', 'Private', 'Ｐｒｉｖａｔｅ'].every(isPrivateTag) && !['工作', 'privacy', 'privateering', ''].some(isPrivateTag),
+  'private tags are recognised the same way the Host does');
+
+// The 私密 switch sets and clears the marker, whichever spelling it was set in.
+assert(applyPrivate([], true, '私密').join('|') === '私密', 'marking private appends the marker');
+assert(applyPrivate(['工作'], true, '私密').join('|') === '工作|私密', 'existing tags are kept');
+assert(applyPrivate(['私密', '工作'], false, '私密').join('|') === '工作', 'unmarking removes the marker and keeps the rest');
+assert(applyPrivate(['private', '工作'], false, '私密').join('|') === '工作', 'unmarking clears the other spelling too');
+assert(applyPrivate(['Ｐｒｉｖａｔｅ'], false, '私密').length === 0, 'a full-width spelling is cleared as well');
+assert(applyPrivate(['私密'], true, 'private').join('|') === '私密', 'marking an already-private note does not add a second marker');
+assert(applyPrivate(Array.from({ length: MAX_TAGS - 1 }, (_, index) => 't' + index), true, '私密').length === MAX_TAGS,
+  'the marker fits in the last free slot');
+assert(applyPrivate(Array.from({ length: MAX_TAGS }, (_, index) => 't' + index), true, '私密') === null,
+  'at the tag cap the switch reports that it does not fit');
 
 const previewHits = renderMarkdown('hello **world**', () => {}, 'Task', 'Copy', 'world');
 assert(flatten(previewHits).includes('mark'), 'preview search needle highlights inside markdown');

@@ -75,9 +75,10 @@ export async function createHarness() {
       else url.searchParams.set(key, value);
     }
     const init = { method };
+    init.headers = { ...(options.headers ?? {}) };
     if (options.json !== undefined) {
       init.body = JSON.stringify(options.json);
-      init.headers = { 'content-type': 'application/json' };
+      init.headers['content-type'] = 'application/json';
     } else if (options.bytes !== undefined) {
       init.body = options.bytes;
     }
@@ -110,7 +111,18 @@ export async function createHarness() {
     async cleanup() {
       global.setInterval = realSetInterval;
       global.clearInterval = realClearInterval;
-      await rm(dir, { recursive: true, force: true });
+      // A sweep or a queued write may still be in flight — it takes the notes
+      // lock, so a lock file can appear under the directory while it is being
+      // removed. Let those settle instead of racing them.
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          await rm(dir, { recursive: true, force: true });
+          return;
+        } catch (error) {
+          if (attempt >= 40 || error.code !== 'ENOTEMPTY') throw error;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      }
     },
   };
 }

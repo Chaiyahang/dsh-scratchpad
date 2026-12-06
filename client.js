@@ -27,6 +27,9 @@ window.__ModuleLoader__.load({
     const UNDO_DELAY_MS = 8000;
     const TRASH_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
     const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+    /** Mirror the Host's import limits, so an oversized backup is refused before it is read. */
+    const IMPORT_MAX_BYTES = 100 * 1024 * 1024;
+    const MAX_IMPORT_NOTES = 5000;
     /** Feed render cap: show a slice up front, grow on demand or by cursor. */
     const INITIAL_RENDER = 80;
     const RENDER_STEP = 80;
@@ -157,12 +160,15 @@ window.__ModuleLoader__.load({
         'data.importing': 'Importing…',
         'data.imported': 'Import complete.',
         'data.importInvalid': 'That file is not a scratchpad backup.',
+        'data.importTooLarge': 'That file is larger than 100 MB and cannot be imported.',
+        'data.importTruncated': 'Only the first 5000 notes are imported; left out:',
         'data.importFailed': 'Import failed',
         'data.importNew': 'new notes',
         'data.importReplace': 'replaced notes',
         'data.importConfirm': 'Import now',
         'data.importCancel': 'Cancel',
         'data.exportFailed': 'Export failed',
+        'data.exportTooLarge': 'The attachments exceed 100 MB in total. Export a selection, or use Export MD.',
         'panel.select': 'Select',
         'panel.cancelSelect': 'Cancel',
         'panel.selectedCount': 'Selected',
@@ -173,6 +179,12 @@ window.__ModuleLoader__.load({
         'tags.remove': 'Remove tag',
         'tags.all': 'All',
         'tags.filter': 'Filter by tag',
+        'tags.privateHint': 'Notes with this tag are hidden from the Agent\'s tools.',
+        'note.private': 'Private',
+        'note.privateTag': 'private',
+        'note.privateOn': 'Mark this note private: the Agent\'s tools cannot see it.',
+        'note.privateOff': 'Make this note visible to the Agent\'s tools again.',
+        'note.privateFull': 'This note already has 12 tags. Remove one, then mark it private.',
         'lightbox.close': 'Close preview',
         'lightbox.download': 'Download',
         'lightbox.send': 'Send to chat',
@@ -303,12 +315,15 @@ window.__ModuleLoader__.load({
         'data.importing': '导入中…',
         'data.imported': '导入完成。',
         'data.importInvalid': '不是有效的便签备份文件。',
+        'data.importTooLarge': '文件超过 100 MB，无法导入。',
+        'data.importTruncated': '只导入前 5000 条便签，未导入：',
         'data.importFailed': '导入失败',
         'data.importNew': '新增',
         'data.importReplace': '替换',
         'data.importConfirm': '确认导入',
         'data.importCancel': '取消',
         'data.exportFailed': '导出失败',
+        'data.exportTooLarge': '附件总量超过 100 MB。请导出所选便签，或改用「导出 MD」。',
         'panel.select': '多选',
         'panel.cancelSelect': '取消',
         'panel.selectedCount': '已选',
@@ -319,6 +334,12 @@ window.__ModuleLoader__.load({
         'tags.remove': '移除标签',
         'tags.all': '全部',
         'tags.filter': '按标签筛选',
+        'tags.privateHint': '带此标签的便签对 Agent 工具不可见。',
+        'note.private': '私密',
+        'note.privateTag': '私密',
+        'note.privateOn': '设为私密：Agent 工具看不到这条便签。',
+        'note.privateOff': '取消私密：Agent 工具重新可以访问这条便签。',
+        'note.privateFull': '这条便签已有 12 个标签，先删掉一个再设为私密。',
         'lightbox.close': '关闭预览',
         'lightbox.download': '下载',
         'lightbox.send': '发到对话',
@@ -418,13 +439,14 @@ window.__ModuleLoader__.load({
 @keyframes dshSpMenu{from{opacity:0;transform:translateY(-2px)}to{opacity:1;transform:none}}
 .dsh-sp__menuItem{display:flex;width:100%;align-items:center;gap:8px;border:none;background:transparent;color:var(--dsw-alias-label-primary);border-radius:6px;padding:6px 10px;font-size:12px;line-height:1.5;letter-spacing:.01em;cursor:pointer;text-align:left;text-decoration:none}
 .dsh-sp__menuItem:hover,.dsh-sp__menuItem:focus-visible{background:var(--dsw-alias-bg-layer-2);outline:none}
-.dsh-sp__charCount{flex:none;font-size:12px;color:var(--dsw-alias-label-secondary);white-space:nowrap;letter-spacing:.01em;opacity:0;transition:opacity .15s var(--dsh-sp-ease)}
-.dsh-sp__charCount[data-show="true"]{opacity:1}
+.dsh-sp__charCount{flex:none;font-size:12px;color:var(--dsw-alias-label-secondary);white-space:nowrap;letter-spacing:.01em}
 .dsh-sp__filter{flex:none;min-height:26px;border:1px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary);border-radius:999px;padding:3px 10px;font-size:12px;font-family:inherit;line-height:1.4;cursor:pointer;white-space:nowrap;transition:background .1s var(--dsh-sp-ease),color .1s var(--dsh-sp-ease)}
 .dsh-sp__filter:hover{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
 .dsh-sp__filter[data-active="true"]{border-color:var(--dsh-sp-accent);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2);font-weight:500}
 .dsh-sp__noteTags{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
     .dsh-sp__noteTag{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:999px;padding:2px 8px}
+    .dsh-sp__privateTag{display:inline-flex;align-items:center;gap:3px}
+    .dsh-sp__privateTag svg{flex:none}
 .dsh-sp__textarea::placeholder{color:var(--dsw-alias-label-secondary);opacity:.85}
 .dsh-sp__tiles{display:flex;flex-wrap:wrap;gap:8px}
 .dsh-sp__tile{position:relative;width:56px;height:56px;border-radius:8px;overflow:hidden;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);flex:none}
@@ -476,9 +498,6 @@ window.__ModuleLoader__.load({
 .dsh-sp__note.dsh-sp__note--pinned,.dsh-sp__note.dsh-sp__note--pinned[data-active="true"]{border-color:var(--dsh-sp-accent);background:color-mix(in srgb,var(--dsh-sp-accent) 5%,transparent)}
 .dsh-sp__noteTop{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;min-height:24px}
 .dsh-sp__noteTime{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);white-space:nowrap;letter-spacing:.01em}
-.dsh-sp__noteTools{display:flex;align-items:center;gap:2px;margin-left:auto;opacity:.4;transition:opacity .1s var(--dsh-sp-ease)}
-.dsh-sp__note:hover .dsh-sp__noteTools,.dsh-sp__note:focus-within .dsh-sp__noteTools{opacity:1}
-@media (hover:none){.dsh-sp__noteTools{opacity:1;transition:none}}
 .dsh-sp__groupHead{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dsw-alias-label-secondary);margin:8px 0 0;letter-spacing:.02em}
 .dsh-sp__groupHead::after{content:'';flex:1;height:1px;background:var(--dsw-alias-border-l1)}
 .dsh-sp__noteBtn{display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:28px;border:none;background:transparent;color:var(--dsw-alias-label-secondary);border-radius:7px;cursor:pointer;padding:0 4px;font-size:12px;font-family:inherit;line-height:1}
@@ -506,8 +525,13 @@ window.__ModuleLoader__.load({
 .dsh-sp__modalWarn{color:var(--dsw-alias-state-warn-primary);font-weight:600}
 .dsh-sp__modalNote{font-size:12px;line-height:1.6;color:var(--dsw-alias-state-warn-primary)}
 .dsh-sp__toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:70;max-width:80vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-base);border-radius:999px;padding:8px 18px;font-size:12px;line-height:1.5;font-family:inherit;box-shadow:0 6px 24px rgba(0,0,0,.25);cursor:pointer}
-.dsh-sp__chipBtn{border:1px solid var(--dsw-alias-border-l1);border-radius:999px;padding:1px 10px}
+    .dsh-sp__chipBtn{border:1px solid var(--dsw-alias-border-l1);border-radius:999px;padding:1px 10px}
     .dsh-sp__chipBtn:hover{border-color:var(--dsh-sp-accent)}
+    /* Same line box as the tag chips beside it, so the row sits on one baseline. */
+    .dsh-sp__privateToggle{display:inline-flex;align-items:center;gap:4px;line-height:1.6}
+    .dsh-sp__privateToggle svg{flex:none}
+    .dsh-sp__privateToggle[aria-pressed="true"]{border-color:var(--dsh-sp-accent);background:color-mix(in srgb,var(--dsh-sp-accent) 8%,transparent);color:var(--dsh-sp-accent-text)}
+    .dsh-sp__privateToggle[aria-pressed="true"]:hover{border-color:var(--dsh-sp-accent)}
     .dsh-sp__filterTag{display:inline-flex;align-items:center;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;transition:border-color .12s ease}
     .dsh-sp__filterTag:hover{border-color:var(--dsh-sp-accent)}
     .dsh-sp__filterTag[data-active="true"]{border-color:var(--dsh-sp-accent);background:var(--dsw-alias-bg-layer-2)}
@@ -575,6 +599,35 @@ window.__ModuleLoader__.load({
         throw error;
       }
       return body;
+    }
+
+    /** Download name for an export: scratchpad-<UTC stamp>.<extension>. */
+    function exportFileName(extension) {
+      return `scratchpad-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}.${extension}`;
+    }
+
+    /**
+     * Turn a finished export response into a download. A refused export throws
+     * with the server's own message and status, so the panel can show why —
+     * an oversized one names its exits — instead of a bare status code or a
+     * page navigated to the error body.
+     */
+    async function downloadResponse(response, fileName) {
+      if (!response.ok) {
+        let message = 'HTTP ' + response.status;
+        try {
+          message = (await response.json())?.error?.message || message;
+        } catch {}
+        throw Object.assign(new Error(message), { status: response.status });
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
     }
 
     /** Combined snapshot: the live list and the trash ride one conditional poll. */
@@ -870,40 +923,6 @@ window.__ModuleLoader__.load({
       return parts;
     }
 
-    /** HTML-escaped text with <mark> spans around every search term. Terms
-     * match on the width-folded text when folding keeps the length; any
-     * length-changing fold falls back to plain escaping for that text.
-     */
-    function highlightTerms(source, terms) {
-      const text = String(source);
-      const list = Array.isArray(terms) ? terms : [];
-      if (list.length === 0) return esc(text);
-      const folded = foldText(text);
-      if (folded.length !== text.length) return esc(text);
-      const spans = [];
-      for (const term of list) {
-        const probe = foldText(term);
-        if (probe === '') continue;
-        let at = folded.indexOf(probe);
-        while (at >= 0) {
-          spans.push([at, at + probe.length]);
-          at = folded.indexOf(probe, at + probe.length);
-        }
-      }
-      if (spans.length === 0) return esc(text);
-      spans.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
-      const parts = [];
-      let cursor = 0;
-      for (const [from, to] of spans) {
-        if (from < cursor) continue;
-        if (from > cursor) parts.push(esc(text.slice(cursor, from)));
-        parts.push('<mark>' + esc(text.slice(from, to)) + '</mark>');
-        cursor = to;
-      }
-      if (cursor < text.length) parts.push(esc(text.slice(cursor)));
-      return parts.join('');
-    }
-
     /** Width- and case-insensitive search form. NFKC folds full-width letters,
      * punctuation and spaces onto their ASCII shapes, so a query typed in one
      * width matches notes written in the other; toLowerCase handles the rest. */
@@ -937,12 +956,14 @@ window.__ModuleLoader__.load({
           nodes.push(h('em', { key: `e${index++}` }, highlightNodes(token.slice(1, -1), needle, `e${index}${hit++}`)));
         } else if (token.startsWith('[')) {
           const link = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/.exec(token);
-          // Only http(s)/mailto targets become anchors; anything else stays
-          // literal text so a crafted note can never script the panel.
-          if (link !== null && /^(https?:[/][/]|mailto:)/i.test(link[2])) {
+          // Only http(s) targets become anchors; anything else stays literal
+          // text so a crafted note can never script the panel. mailto: is
+          // left out on purpose: the desktop shell blocks that scheme, so a
+          // link would look clickable and do nothing. Its label stays.
+          if (link !== null && /^https?:[/][/]/i.test(link[2])) {
             pushLink(link[2], renderInline(link[1], needle));
           } else {
-            nodes.push(token);
+            nodes.push(link !== null && /^mailto:/i.test(link[2]) ? link[1] : token);
           }
         } else {
           const url = token.replace(/[.,;:!?]+$/, '');
@@ -1228,7 +1249,9 @@ window.__ModuleLoader__.load({
               const text = inline.slice(at);
               inline = inline.slice(0, at);
               anchor = null;
-              inline += /^(https?:\/\/|mailto:)/i.test(href) && text.trim() !== '' ? '[' + text + '](' + href + ')' : text;
+              // mailto: addresses are kept as their plain text: the desktop
+              // shell blocks that scheme, so a link to it would do nothing.
+              inline += /^https?:\/\//i.test(href) && text.trim() !== '' ? '[' + text + '](' + href + ')' : text;
               break;
             }
             case 'td': case 'th':
@@ -1424,6 +1447,39 @@ window.__ModuleLoader__.load({
       if (target === null || typeof target !== 'object') return false;
       const tag = target.tagName;
       return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable === true;
+    }
+
+    /**
+     * Whether the panel handles a drag itself. Files always are. Everything
+     * else is claimed as well, because a link dropped on the page would
+     * navigate away from it — except plain text headed for a text field,
+     * which the browser inserts natively.
+     */
+    function panelTakesDrag(dataTransfer, target) {
+      if (Array.from(dataTransfer?.types ?? []).includes('Files')) return true;
+      return !isEditableTarget(target);
+    }
+
+    /** The tags that keep a note away from the Agent's tools — the Host applies the same rule. */
+    function isPrivateTag(tag) {
+      const folded = String(tag).normalize('NFKC').toLowerCase();
+      return folded === 'private' || folded === '私密';
+    }
+
+    /** The Host's tag cap per note; the private toggle needs one free slot. */
+    const MAX_TAGS = 12;
+
+    /**
+     * Tags with the private marker set or cleared. Both spellings count as the
+     * marker, so a note tagged in the other language turns off too. Null means
+     * the note is at the tag cap and the marker does not fit.
+     */
+    function applyPrivate(tags, on, label) {
+      const kept = tags.filter((tag) => !isPrivateTag(tag));
+      if (!on) return kept;
+      // Already private: keep the spelling the note was marked with.
+      if (kept.length < tags.length) return tags;
+      return kept.length >= MAX_TAGS ? null : [...kept, label];
     }
 
     /**
@@ -1954,6 +2010,19 @@ window.__ModuleLoader__.load({
       return h(LineIcon, { size: 13 },
         h('path', { d: 'M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z' }));
     }
+    function LockIcon() {
+      return h(LineIcon, { size: 11 },
+        h('rect', { x: 5, y: 11, width: 14, height: 10, rx: 2 }),
+        h('path', { d: 'M8 11V7a4 4 0 0 1 8 0v4' }));
+    }
+    /** A note's `#tag` label. A private tag leads with a lock: the Agent's tools cannot see the note. */
+    function NoteTag({ tag, terms, hint }) {
+      const hidden = isPrivateTag(tag);
+      return h('span', {
+        className: hidden ? 'dsh-sp__noteTag dsh-sp__privateTag' : 'dsh-sp__noteTag',
+        title: hidden ? hint : undefined,
+      }, ...(hidden ? [h(LockIcon, { key: 'lock' })] : []), ...highlightNodes(`#${tag}`, terms, `tag-${tag}`));
+    }
     function BoldIcon() {
       return h(LineIcon, { size: 15 },
         h('path', { d: 'M6 12h9a4 4 0 0 1 0 8H7a4 4 0 0 1-4-4V5a2 2 0 0 1 2-2h7a4 4 0 0 1 0 8' }));
@@ -2373,7 +2442,7 @@ window.__ModuleLoader__.load({
         note.attachments.length > 0 ? h('span', { className: 'dsh-sp__noteAttach' },
           note.attachments.map((attachment) => h(NoteThumb, { key: attachment.id, attachment, onOpen: (item) => onOpenAttachment(item, note.attachments) }))) : null,
         note.tags.length > 0 ? h('span', { className: 'dsh-sp__noteTags' },
-          note.tags.map((tag) => h('span', { key: tag, className: 'dsh-sp__noteTag' }, highlightNodes(`#${tag}`, terms, `tag-${tag}`)))) : null));
+          note.tags.map((tag) => h(NoteTag, { key: tag, tag, terms, hint: t('tags.privateHint') }))) : null));
     }
 
     function UnarchiveIcon() {
@@ -2417,7 +2486,7 @@ window.__ModuleLoader__.load({
             : renderInline(previewLines.join('\n'), terms))
           : t('note.untitled')),
         note.tags.length > 0 ? h('span', { className: 'dsh-sp__noteTags' },
-          note.tags.map((tag) => h('span', { key: tag, className: 'dsh-sp__noteTag' }, highlightNodes('#' + tag, terms, 'tag-' + tag)))) : null);
+          note.tags.map((tag) => h(NoteTag, { key: tag, tag, terms, hint: t('tags.privateHint') }))) : null);
     }
 
     function TrashCard({ note, confirming, t, onRestore, onDeleteForever }) {
@@ -2885,8 +2954,10 @@ window.__ModuleLoader__.load({
         setTagDraft('');
         if (tag === '') return;
         const current = editorRef.current;
-        if (current.tags.length >= 12) return;
+        if (current.tags.length >= MAX_TAGS) return;
         if (current.tags.some((existing) => existing.toLowerCase() === tag.toLowerCase())) return;
+        // One private marker is enough, whichever spelling is already on the note.
+        if (isPrivateTag(tag) && current.tags.some(isPrivateTag)) return;
         let next = { ...current, tags: [...current.tags, tag], updatedAt: Date.now() };
         if (!next.id) next = withId(next);
         dirtyRef.current = true;
@@ -2904,6 +2975,23 @@ window.__ModuleLoader__.load({
         queueDraft(next);
         if (next.id) scheduleSave(next);
       }, [queueDraft, scheduleSave, updateEditor]);
+
+      /** The 私密 switch: one click marks the note private, another makes it public again. */
+      const markPrivate = useCallback((on) => {
+        const current = editorRef.current;
+        const tags = applyPrivate(current.tags, on, t('note.privateTag'));
+        if (tags === null) {
+          setNotice(t('note.privateFull'));
+          return;
+        }
+        if (tags.length === current.tags.length && tags.every((tag, index) => tag === current.tags[index])) return;
+        let next = { ...current, tags, updatedAt: Date.now() };
+        if (!next.id) next = withId(next);
+        dirtyRef.current = true;
+        updateEditor(next);
+        queueDraft(next);
+        if (next.id) scheduleSave(next);
+      }, [queueDraft, scheduleSave, t, updateEditor]);
 
       const addFiles = useCallback(async (fileList) => {
         const files = Array.from(fileList || []);
@@ -3324,17 +3412,20 @@ window.__ModuleLoader__.load({
         })();
       }, [confirmEmpty]);
 
+      // The panel claims every drop except plain text aimed at a text field
+      // (the browser inserts that itself). A dropped link must never be left
+      // to the page: in a browser it navigates away from the panel.
       const onDrop = useCallback((event) => {
-        if (!event.dataTransfer?.files?.length) return;
+        if (!panelTakesDrag(event.dataTransfer, event.target)) return;
         event.preventDefault();
         setDragging(false);
-        void addFiles(event.dataTransfer.files);
+        if (event.dataTransfer?.files?.length) void addFiles(event.dataTransfer.files);
       }, [addFiles]);
 
       const onDragOver = useCallback((event) => {
-        if (!event.dataTransfer?.types?.includes('Files')) return;
+        if (!panelTakesDrag(event.dataTransfer, event.target)) return;
         event.preventDefault();
-        setDragging(true);
+        if (Array.from(event.dataTransfer?.types ?? []).includes('Files')) setDragging(true);
       }, []);
 
       const onDragLeave = useCallback((event) => {
@@ -3563,16 +3654,7 @@ window.__ModuleLoader__.load({
               cache: 'no-store',
               body: JSON.stringify({ ids }),
             });
-            if (!response.ok) throw new Error('HTTP ' + response.status);
-            const blob = await response.blob();
-            const url = URL.createObjectURL(blob);
-            const anchor = document.createElement('a');
-            anchor.href = url;
-            anchor.download = 'scratchpad-' + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '.json';
-            document.body.appendChild(anchor);
-            anchor.click();
-            anchor.remove();
-            window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+            await downloadResponse(response, exportFileName('json'));
             setNotice(t('data.exportedSelected') + ' ' + ids.length);
           } catch (error) {
             setNotice(t('data.exportFailed') + ': ' + (error instanceof Error ? error.message : String(error)));
@@ -3595,19 +3677,36 @@ window.__ModuleLoader__.load({
               // and falls back to English when absent.
               body: JSON.stringify({ labels: { title: t('panel.title'), archive: t('archive.title'), empty: t('data.exportEmpty') } }),
             });
-            if (!response.ok) throw new Error('HTTP ' + response.status);
-            const blob = await response.blob();
-            const url = URL.createObjectURL(blob);
-            const anchor = document.createElement('a');
-            anchor.href = url;
-            anchor.download = 'scratchpad-' + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '.md';
-            document.body.appendChild(anchor);
-            anchor.click();
-            anchor.remove();
-            window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+            await downloadResponse(response, exportFileName('md'));
             setNotice(t('data.exportedSelected') + ' ' + notes.length);
           } catch (error) {
             setNotice(t('data.exportFailed') + ': ' + (error instanceof Error ? error.message : String(error)));
+          }
+        })();
+      }, [notes.length, t]);
+
+      /**
+       * Every note with its attachments. Sent through fetch, not a link: a
+       * refusal over 100 MB then comes back as a message naming the way out,
+       * where a link would have navigated the panel to the raw error body.
+       */
+      const exportAll = useCallback(() => {
+        void (async () => {
+          try {
+            // An explicit `all` flag means every note; an empty id list would
+            // be refused. Ids travel in a POST body like the selection export,
+            // for the same reason.
+            const response = await fetch(API + '/export', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              cache: 'no-store',
+              body: JSON.stringify({ all: true }),
+            });
+            await downloadResponse(response, exportFileName('json'));
+            setNotice(t('data.exportedSelected') + ' ' + notes.length);
+          } catch (error) {
+            const reason = error?.status === 413 ? t('data.exportTooLarge') : error instanceof Error ? error.message : String(error);
+            setNotice(t('data.exportFailed') + ': ' + reason);
           }
         })();
       }, [notes.length, t]);
@@ -3732,6 +3831,12 @@ window.__ModuleLoader__.load({
       const stageImport = useCallback(async (fileList) => {
         const file = fileList && fileList[0];
         if (!file) return;
+        // Refused by size before it is read: a backup past the Host's budget
+        // would otherwise be parsed and uploaded only to be rejected there.
+        if (file.size > IMPORT_MAX_BYTES) {
+          setNotice(t('data.importTooLarge'));
+          return;
+        }
         setImporting(true);
         try {
           let document;
@@ -3749,7 +3854,8 @@ window.__ModuleLoader__.load({
           let newCount = 0;
           let replaceCount = 0;
           if (rawNotes !== null) {
-            for (const raw of rawNotes) {
+            // The Host keeps at most MAX_IMPORT_NOTES, so count what will land.
+            for (const raw of rawNotes.slice(0, MAX_IMPORT_NOTES)) {
               if (raw === null || typeof raw !== 'object' || typeof raw.id !== 'string' || raw.id === '') continue;
               if (existing.has(raw.id)) replaceCount += 1;
               else newCount += 1;
@@ -3761,7 +3867,10 @@ window.__ModuleLoader__.load({
           }
           setSelectMode(false);
           setSelectedIds(new Set());
-          setImportPreview({ document, newCount, replaceCount, name: file.name });
+          setImportPreview({
+            document, newCount, replaceCount, name: file.name,
+            skipped: rawNotes === null ? 0 : Math.max(0, rawNotes.length - MAX_IMPORT_NOTES),
+          });
         } finally {
           setImporting(false);
         }
@@ -3774,10 +3883,12 @@ window.__ModuleLoader__.load({
         setImportPreview(null);
         setImporting(true);
         try {
+          // Only the notes the Host would keep are sent; the rest stay in the file.
+          const backup = staged.skipped > 0 ? { ...staged.document, notes: staged.document.notes.slice(0, MAX_IMPORT_NOTES) } : staged.document;
           await apiJson(`${API}/import`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ mode: 'merge', document: staged.document }),
+            body: JSON.stringify({ mode: 'merge', document: backup }),
           });
           const snapshot = await fetchSnapshot();
           setNotes(sortNotes(snapshot.notes));
@@ -4181,8 +4292,10 @@ window.__ModuleLoader__.load({
         }, h(SendIcon, null)));
 
       const statusBar = h('div', { className: 'dsh-sp__bar' },
-        h('span', { className: 'dsh-sp__charCount', 'data-show': editor.text.length > 0 ? 'true' : 'false', 'aria-hidden': editor.text.length > 0 ? 'false' : 'true' },
-          t('editor.chars') + ' ' + editor.text.length),
+        // Always in the row, "字符 0" included: an invisible left half made the
+        // empty editor look like a broken layout. The history button stays
+        // hidden until the note has versions, so a new note carries no dead control.
+        h('span', { className: 'dsh-sp__charCount' }, t('editor.chars') + ' ' + editor.text.length),
         statusLabel ? h('span', { className: 'dsh-sp__status', 'data-error': saveState === 'error' ? 'true' : 'false' }, statusLabel) : null,
         editor.id && editor.historyCount > 0 ? h('button', {
           type: 'button',
@@ -4286,7 +4399,9 @@ window.__ModuleLoader__.load({
             onOpen: (item) => openPreview(item, editor.attachments),
           }))) : null,
         h('div', { className: 'dsh-sp__tags' },
-          editor.tags.map((tag) => h('span', { key: 'tag-' + tag, className: 'dsh-sp__tag' },
+          // The private tag is not a chip here: the lock button below IS it,
+          // pressed or not, so the same flag is never shown twice.
+          editor.tags.filter((tag) => !isPrivateTag(tag)).map((tag) => h('span', { key: 'tag-' + tag, className: 'dsh-sp__tag' },
             tag,
             h('button', {
               type: 'button',
@@ -4295,6 +4410,13 @@ window.__ModuleLoader__.load({
               title: t('tags.remove'),
               onClick: () => removeTag(tag),
             }, '×'))),
+          h('button', {
+            type: 'button',
+            className: 'dsh-sp__textBtn dsh-sp__chipBtn dsh-sp__privateToggle',
+            'aria-pressed': editor.tags.some(isPrivateTag) ? 'true' : 'false',
+            title: editor.tags.some(isPrivateTag) ? t('note.privateOff') : t('note.privateOn'),
+            onClick: () => markPrivate(!editor.tags.some(isPrivateTag)),
+          }, h(LockIcon, null), t('note.private')),
           h('input', {
             className: 'dsh-sp__tagInput',
             value: tagDraft,
@@ -4421,7 +4543,7 @@ window.__ModuleLoader__.load({
                 items[(index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
               },
             },
-            h('a', { role: 'menuitem', className: 'dsh-sp__menuItem', href: API + '/export?attachments=1', title: t('data.exportHint'), onClick: () => { setMenuOpen(false); setNotice(t('data.exportedSelected') + ' ' + notes.length); } }, t('data.exportAll')),
+            h('button', { type: 'button', role: 'menuitem', className: 'dsh-sp__menuItem', title: t('data.exportHint'), onClick: () => { setMenuOpen(false); exportAll(); } }, t('data.exportAll')),
             h('button', { type: 'button', role: 'menuitem', className: 'dsh-sp__menuItem', disabled: importing, title: t('data.importHint'), onClick: () => { setMenuOpen(false); importInputRef.current?.click(); } }, importing ? t('data.importing') : t('data.import')),
             h('button', { type: 'button', role: 'menuitem', className: 'dsh-sp__menuItem', title: t('data.exportMdHint'), onClick: () => { setMenuOpen(false); exportMarkdown(); } }, t('data.exportMd'))) : null)));
         feedChildren.push(h('div', { className: 'dsh-sp__listHeader' },
@@ -4520,10 +4642,11 @@ window.__ModuleLoader__.load({
             }) : [
             h('button', {
               type: 'button',
-              className: 'dsh-sp__filter',
+              className: isPrivateTag(tag) ? 'dsh-sp__filter dsh-sp__privateTag' : 'dsh-sp__filter',
               'data-active': selectedTag === tag ? 'true' : 'false',
+              title: isPrivateTag(tag) ? t('tags.privateHint') : undefined,
               onClick: () => setSelectedTag(selectedTag === tag ? '' : tag),
-            }, tag + ' ' + count),
+            }, ...(isPrivateTag(tag) ? [h(LockIcon, { key: 'lock' })] : []), tag + ' ' + count),
             h('button', {
               type: 'button',
               className: 'dsh-sp__tagRenameBtn',
@@ -4748,6 +4871,7 @@ window.__ModuleLoader__.load({
             h('span', null, t('data.importNew') + ' ' + importPreview.newCount),
             importPreview.replaceCount > 0 ? h('span', { className: 'dsh-sp__modalWarn' }, t('data.importReplace') + ' ' + importPreview.replaceCount) : null),
           importPreview.replaceCount > 0 ? h('div', { className: 'dsh-sp__modalNote' }, t('data.importReplaceHint')) : null,
+          importPreview.skipped > 0 ? h('div', { className: 'dsh-sp__modalNote' }, t('data.importTruncated') + ' ' + importPreview.skipped) : null,
           h('div', { className: 'dsh-sp__bar' },
             h('span', { className: 'dsh-sp__barSpacer' }),
             h('button', {

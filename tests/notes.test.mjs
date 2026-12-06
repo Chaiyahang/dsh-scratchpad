@@ -52,6 +52,17 @@ try {
   served = await harness.request('GET', FILES, { query: { id: attachment.id, download: '1' } });
   assert(served.headers.get('content-disposition')?.startsWith('attachment'), 'download=1 forces a bitmap download');
 
+  // Cache policy: a day, private, revalidated by a hash of the bytes. A
+  // deleted attachment must not live on in the browser cache for a year.
+  served = await harness.request('GET', FILES, { query: { id: attachment.id } });
+  assert(served.headers.get('cache-control') === 'private, max-age=86400', 'an attachment is cached privately for a day, not immutably for a year');
+  const etag = served.headers.get('etag');
+  assert(/^"[A-Za-z0-9_-]{27}"$/.test(etag), 'an attachment carries a content-hash validator');
+  const notModified = await harness.request('GET', FILES, { query: { id: attachment.id }, headers: { 'if-none-match': etag } });
+  assert(notModified.status === 304 && notModified.buffer.byteLength === 0, 'a matching validator answers 304 without a body');
+  const otherValidator = await harness.request('GET', FILES, { query: { id: attachment.id }, headers: { 'if-none-match': '"old"' } });
+  assert(otherValidator.status === 200 && otherValidator.buffer.byteLength > 0, 'another validator still gets the bytes');
+
   await harness.request('POST', '/api/scratchpad/files/delete', { json: { storedName: hostile.body.attachment.storedName } });
   await harness.request('POST', '/api/scratchpad/files/delete', { json: { storedName: svg.body.attachment.storedName } });
 
@@ -115,6 +126,15 @@ try {
     'POST export filters by body ids');
   const postedBad = await harness.request('POST', '/api/scratchpad/export', { json: { ids: [] } });
   assert(postedBad.status === 400, 'a POST export without ids is refused');
+
+  // "Export all" is an explicit flag, and only the literal true: an empty or
+  // mangled selection never falls through to the whole store.
+  const viaGet = await harness.request('GET', '/api/scratchpad/export');
+  const everything = await harness.request('POST', '/api/scratchpad/export', { json: { all: true } });
+  assert(everything.status === 200 && viaGet.status === 200 && everything.body.notes.length === viaGet.body.notes.length,
+    'POST export with all: true matches the full GET export');
+  assert((await harness.request('POST', '/api/scratchpad/export', { json: { all: 'yes' } })).status === 400,
+    'only the literal true selects every note');
 
   for (const id of ['note-a', 'tags-case', 'tags-cap', taggedId]) {
     await harness.request('POST', '/api/scratchpad/notes/delete', { json: { id } });

@@ -34,7 +34,7 @@ const useLayoutEffect = () => {};
 const React = { Fragment: 'fragment' };
 
 const build = new Function('h', 'React', 'useState', 'useEffect', 'useLayoutEffect', 'useMemo', 'useRef', 'useCallback',
-  body + '\nreturn { PanelPage, NoteCard, TrashCard, AttachmentTile, Lightbox };');
+  body + '\nreturn { PanelPage, NoteCard, ArchiveCard, TrashCard, AttachmentTile, Lightbox };');
 const parts = build(createElement, React, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback);
 
 function assert(condition, message) {
@@ -129,11 +129,30 @@ assert(bulk.text.includes('L:panel.selectAll') || bulk.text.includes('L:panel.se
 const toast = collect(renderWith({ ready: true, notice: 'boom' }));
 assert(toast.cls.includes('dsh-sp__toast') && toast.text.includes('boom'), 'a set notice renders as a toast');
 
-// The history button only exists for notes that HAVE recorded versions.
-const noHistory = collect(renderWith({ ready: true, notes: [note], editor }));
-assert(!noHistory.text.includes('L:history.title'), 'the history button stays hidden without recorded versions');
-const withHistory = collect(renderWith({ ready: true, notes: [{ ...note, historyCount: 2 }], editor: { ...editor, historyCount: 2 } }));
-assert(withHistory.text.includes('L:history.title'), 'the history button appears once versions exist');
+// The status row keeps its left half on an empty editor (the character count is
+// always there); the history button only appears once the note has versions, so
+// a new note carries no dead control.
+const nodesOf = (node, out = []) => {
+  if (node === null || node === undefined || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (const child of node) nodesOf(child, out);
+    return out;
+  }
+  if (typeof node.type === 'function') return nodesOf(node.type(node.props ?? {}), out);
+  out.push(node);
+  if (node.props?.children) nodesOf(node.props.children, out);
+  nodesOf(node.children, out);
+  return out;
+};
+const historyButton = (states) => nodesOf(renderWith(states))
+  .find((node) => node.type === 'button' && node.props?.['aria-label'] === 'L:history.open');
+const emptyNote = collect(renderWith({ ready: true, notes: [note], editor }));
+assert(emptyNote.text.includes('L:editor.chars 0'), 'an empty editor still shows its character count');
+assert(historyButton({ ready: true, notes: [note], editor }) === undefined,
+  'the history button stays away while the note has no versions');
+const withHistoryButton = historyButton({ ready: true, notes: [{ ...note, historyCount: 2 }], editor: { ...editor, historyCount: 2 } });
+assert(withHistoryButton !== undefined && !withHistoryButton.props.disabled,
+  'the history button appears, enabled, once versions exist');
 
 // The version-history body replaces the editor when opened.
 const history = collect(renderWith({ ready: true, historyOpen: true, historyItems: [{ text: 'old text', updatedAt: now }], editor: { ...editor, historyCount: 2 } }));
@@ -158,6 +177,81 @@ assert(size(parts.TrashCard({ note: { ...huge, deletedAt: now }, t, onRestore: n
 const historyStates = { ready: true, historyOpen: true, historyItems: [{ text: huge.text, updatedAt: now }], editor: { ...editor, id: 'n1', historyCount: 1 } };
 assert(size(renderWith(historyStates)) < 2400, 'a collapsed history row renders only its head');
 assert(size(renderWith({ ...historyStates, expandedHistory: `${now}-0` })) > 1_000_000, 'an expanded history row still shows the whole text');
+
+// A private tag is the user's promise to themselves that the Agent will not
+// see the note, so the panel says so wherever the tag appears: a lock leads
+// the label and a tooltip explains it.
+{
+  const tagged = { ...note, tags: ['私密', 'Ｐｒｉｖａｔｅ', '工作'] };
+  /** The element tree with child components expanded in place, so a lock's position is visible. */
+  const expand = (node) => {
+    if (node === null || node === undefined || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(expand);
+    if (typeof node.type === 'function') return expand(node.type(node.props ?? {}));
+    return { ...node, children: (node.children ?? []).map(expand) };
+  };
+  const walk = (node, out = []) => {
+    if (node === null || node === undefined || typeof node !== 'object') return out;
+    if (Array.isArray(node)) {
+      for (const child of node) walk(child, out);
+      return out;
+    }
+    out.push(node);
+    return walk(node.children, out);
+  };
+  const classes = (node) => String(node?.props?.className ?? '').split(' ');
+  const leadsWithLock = (node) => node.children[0]?.type === 'svg' && node.children[0]?.props?.['aria-hidden'] === true;
+  for (const [label, render] of [
+    ['a note card', () => parts.NoteCard({ note: tagged, active: false, confirming: false, t, onOpen: noop, onTogglePin: noop, onRequestDelete: noop, onSend: noop })],
+    ['an archive card', () => parts.ArchiveCard({ note: { ...tagged, archivedAt: now }, terms: '', t, onRestore: noop, onDelete: noop })],
+  ]) {
+    const labels = walk(expand(render())).filter((node) => classes(node).includes('dsh-sp__noteTag'));
+    const locked = labels.filter((node) => classes(node).includes('dsh-sp__privateTag'));
+    assert(labels.length === 3 && locked.length === 2, `${label} marks exactly its private tags`);
+    assert(locked.every((node) => leadsWithLock(node) && node.props.title === 'L:tags.privateHint'), `${label} leads a private tag with a lock and explains it`);
+    const plain = labels.filter((node) => !classes(node).includes('dsh-sp__privateTag'));
+    assert(plain.length === 1 && plain[0].props.title === undefined && plain[0].children.every((child) => typeof child === 'string'), `${label} leaves an ordinary tag alone`);
+  }
+  const chip = walk(expand(renderWith({ ready: true, notes: [tagged] })))
+    .find((node) => classes(node).includes('dsh-sp__filter') && node.children.some((child) => typeof child === 'string' && child.startsWith('私密')));
+  assert(chip !== undefined && classes(chip).includes('dsh-sp__privateTag') && leadsWithLock(chip) && chip.props.title === 'L:tags.privateHint',
+    'the filter chip of a private tag carries the same lock');
+}
+
+// The editor's 私密 switch is the discoverable way to set the private tag:
+// pressed state reflects the tag, and the tag itself is not shown twice.
+{
+  const findToggle = (node, out = []) => {
+    if (node === null || node === undefined || typeof node !== 'object') return out;
+    if (Array.isArray(node)) {
+      for (const child of node) findToggle(child, out);
+      return out;
+    }
+    if (typeof node.type === 'function') return findToggle(node.type(node.props ?? {}), out);
+    if (String(node.props?.className ?? '').split(' ').includes('dsh-sp__privateToggle')) out.push(node);
+    findToggle(node.children, out);
+    return out;
+  };
+  const privateEditor = { ...editor, id: 'n1', tags: ['工作', '私密'] };
+  const on = findToggle(renderWith({ ready: true, notes: [note], editor: privateEditor }));
+  assert(on.length === 1 && on[0].props['aria-pressed'] === 'true', 'a private note shows the switch pressed');
+  assert(on[0].props.title === 'L:note.privateOff', 'a pressed switch offers to make the note public');
+  const icon = on[0].children[0];
+  // LockIcon wraps LineIcon, which is the one that returns the <svg>.
+  const iconLeaf = (() => {
+    let node = icon;
+    while (node && typeof node.type === 'function') node = node.type(node.props ?? {});
+    return node;
+  })();
+  assert(iconLeaf?.type === 'svg', 'the switch carries the lock icon');
+  const chips = collect(renderWith({ ready: true, notes: [note], editor: privateEditor }))
+    .cls.filter((name) => name === 'dsh-sp__tag');
+  assert(chips.length === 1, 'the private tag is represented by the switch, not by a second chip');
+
+  const off = findToggle(renderWith({ ready: true, notes: [note], editor: { ...editor, id: 'n1', tags: ['工作'] } }));
+  assert(off.length === 1 && off[0].props['aria-pressed'] === 'false', 'an ordinary note shows the switch unpressed');
+  assert(off[0].props.title === 'L:note.privateOn', 'an unpressed switch explains what marking private does');
+}
 
 // Component-level regression guards (kept from the original smoke test).
 const card = parts.NoteCard({ note, active: true, confirming: false, t, onOpen: noop, onTogglePin: noop, onRequestDelete: noop, onSend: noop });

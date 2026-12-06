@@ -11,12 +11,8 @@ try {
     const output = await harness.runTool('scratchpad_create', { text });
     return /Created scratchpad note ([A-Za-z0-9-]+)/.exec(output)[1];
   };
-  /** The note text of a read result: between the header and the first trailing notice. */
-  const textOf = (output) => {
-    const start = output.indexOf('\n\n') + 2;
-    const end = output.indexOf('\n\n[', start);
-    return output.slice(start, end < 0 ? undefined : end).replace(/^\n+/, '');
-  };
+  /** The note text of a read result: what sits between the per-call scratchpad_note tags. */
+  const textOf = (output) => /<scratchpad_note_[0-9a-f]+>\n([\s\S]*?)\n<\/scratchpad_note_[0-9a-f]+>/.exec(output)?.[1] ?? '';
   const nextOffset = (output) => Number(/with offset (\d+) for the next part/.exec(output)?.[1]);
 
   // A log arrives line by line and reassembles exactly.
