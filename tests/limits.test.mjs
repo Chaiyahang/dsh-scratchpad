@@ -1,3 +1,5 @@
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { createHarness, assert } from './helpers.mjs';
 
 const harness = await createHarness();
@@ -76,13 +78,14 @@ try {
   await failsWith('scratchpad_append', { id: 'small-note', text: 'z'.repeat(CAP) }, 'limit');
   assert(await textOf('small-note') === 'light', 'a refused tool call leaves the note as it was');
 
-  // An oversized note that already exists (an old import) stays editable —
-  // it just must not grow.
+  // An oversized note that already exists (stored by a build before the cap
+  // held at import) stays editable — it just must not grow.
   const bulky = 'b'.repeat(CAP + 500);
-  const imported = await harness.request('POST', '/api/scratchpad/import', {
-    json: { document: { format: 'dsh-scratchpad', version: 1, notes: [{ id: 'bulky-note', text: bulky, attachments: [] }] } },
-  });
-  assert(imported.status === 200 && await textOf('bulky-note') === bulky, 'an import brings an oversized note across intact');
+  const storeFile = join(harness.dir, 'scratchpad', 'notes.json');
+  const stored = JSON.parse(await readFile(storeFile, 'utf8'));
+  stored.notes.push({ id: 'bulky-note', text: bulky, tags: [], pinned: false, createdAt: 1, updatedAt: 1, deletedAt: 0, archivedAt: 0, attachments: [], source: null });
+  await writeFile(storeFile, `${JSON.stringify(stored, null, 2)}\n`, 'utf8');
+  assert(await textOf('bulky-note') === bulky, 'an oversized note read back from the store is served whole');
   const shorter = await harness.request('POST', NOTES, {
     json: { note: { id: 'bulky-note', text: bulky.slice(0, CAP), createdAt: 1, updatedAt: 3, attachments: [] } },
   });
@@ -91,6 +94,48 @@ try {
     json: { note: { id: 'bulky-note', text: bulky.slice(0, CAP) + '!', createdAt: 1, updatedAt: 4, attachments: [] } },
   });
   assert(grown.status === 413, 'an oversized note cannot grow');
+
+  // The cap holds where a backup enters too: an oversized note is left out
+  // and counted, and the rest of the backup still merges.
+  const IMPORT = '/api/scratchpad/import';
+  const backup = { format: 'dsh-scratchpad', version: 1, notes: [
+    { id: 'from-backup', text: 'b'.repeat(CAP + 1), attachments: [] },
+    { id: 'fits-backup', text: 'fits', attachments: [] },
+  ] };
+  const partial = await harness.request('POST', IMPORT, { json: { document: backup } });
+  assert(partial.status === 200 && partial.body.imported === 1 && partial.body.skipped === 1,
+    'an oversized note in a backup is skipped and counted');
+  assert((await harness.request('GET', NOTES)).body.notes.some((note) => note.id === 'fits-backup')
+    && (await harness.request('GET', NOTES)).body.notes.every((note) => note.id !== 'from-backup'),
+    'the skipped note is not stored, whole or cut; its neighbours merge');
+
+  // A backup is bounded in files as well as in bytes: one attachment too
+  // many refuses the whole import, staged files included.
+  const filesDir = join(harness.dir, 'scratchpad', 'files');
+  const filesBefore = (await readdir(filesDir)).length;
+  const spray = Array.from({ length: 5001 }, (_, index) => ({ name: `f${index}.bin`, type: 'application/octet-stream', data: 'QQ==' }));
+  const sprayed = await harness.request('POST', IMPORT, {
+    json: { document: { format: 'dsh-scratchpad', version: 1, notes: [{ id: 'spray-note', text: 'many', attachments: spray }] } },
+  });
+  assert(sprayed.status === 413 && JSON.stringify(sprayed.body).includes('5000'), 'an import with more than 5000 attachments answers 413');
+  assert((await harness.request('GET', NOTES)).body.notes.every((note) => note.id !== 'spray-note'), 'a refused import merges nothing');
+  assert((await readdir(filesDir)).length === filesBefore, 'a refused import leaves no file behind');
+
+  // A time no Date can represent is replaced, not stored: one such note used
+  // to make every list call throw.
+  const far = await harness.request('POST', NOTES, {
+    json: { note: { id: 'far-save', text: 'time check', createdAt: 1e16, updatedAt: 1e16, attachments: [] } },
+  });
+  assert(far.status === 200 && Number.isFinite(new Date(far.body.note.updatedAt).getTime()),
+    'a save with an unrepresentable time stores a valid one');
+  const farImport = await harness.request('POST', IMPORT, {
+    json: { document: { format: 'dsh-scratchpad', version: 1, notes: [{ id: 'far-import', text: 'time check too', createdAt: 1e16, updatedAt: 1e16, attachments: [] }] } },
+  });
+  assert(farImport.status === 200, 'an import with an unrepresentable time is accepted');
+  const listed = await harness.runTool('scratchpad_list', { limit: 100 });
+  assert(listed.includes('[far-save]') && listed.includes('[far-import]'), 'the list tool answers over notes that arrived with an unrepresentable time');
+  const searched = await harness.runTool('scratchpad_search', { query: 'time check' });
+  assert(searched.includes('[far-import]'), 'the search tool answers over them too');
 
   console.log('limits test passed');
 } finally {

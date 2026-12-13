@@ -1,28 +1,29 @@
 import { assert } from './helpers.mjs';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, open, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, readFile, rm, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // The notes lock is the cross-process write gate. A slow holder whose lock
 // was broken as stale and retaken must not remove the new owner's lock when
-// it finally finishes — that would admit a third writer. The gate is lifted
-// out of index.js and run against a real lock file, with the task standing in
-// for the other process at the moment it takes over.
+// it finally finishes — that would admit a third writer. And breaking a
+// stale lock must itself be one-waiter-at-a-time. The gate is lifted out of
+// index.js and run against real lock files, with the task standing in for the
+// other process at the moment it takes over.
 const source = readFileSync(new URL('../index.js', import.meta.url), 'utf8');
-const start = source.indexOf('  async function withNotesLock(task) {');
+const start = source.indexOf('  /**\n   * Remove the notes lock once its holder is gone (its age says so).');
 const end = source.indexOf('  /**\n   * Run one mutation against the live state', start);
 if (start < 0 || end < 0) throw new Error('index.js lock markers not found');
 const slice = source.slice(start, end);
 
 const warnings = [];
 const build = (lockFile, overrides = {}) => new Function(
-  'ctx', 'baseDir', 'lockFile', 'lockToken', 'NOTES_LOCK_TIMEOUT_MS', 'NOTES_LOCK_STALE_MS', 'FILE_MODE', 'DIR_MODE',
+  'ctx', 'baseDir', 'lockFile', 'breakFile', 'lockToken', 'NOTES_LOCK_TIMEOUT_MS', 'NOTES_LOCK_STALE_MS', 'FILE_MODE', 'DIR_MODE',
   'mkdir', 'open', 'stat', 'unlink', 'readFile', 'delay',
   `${slice}\nreturn { withNotesLock };`,
 )(
   { logger: { warn: (line) => warnings.push(line) } },
-  '.', lockFile, 'me:token', 2000, 15000, 0o600, 0o700,
+  '.', lockFile, `${lockFile}.break`, 'me:token', overrides.timeoutMs ?? 2000, 15000, 0o600, 0o700,
   async () => {}, overrides.open ?? open, stat, unlink, readFile,
   (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 );
@@ -30,6 +31,8 @@ const build = (lockFile, overrides = {}) => new Function(
 const dir = await mkdtemp(join(tmpdir(), 'dsh-scratchpad-lock-'));
 try {
   const lockFile = join(dir, 'notes.json.lock');
+  const breakFile = `${lockFile}.break`;
+  const exists = async (file) => stat(file).then(() => true, () => false);
   const readLock = () => readFile(lockFile, 'utf8').then((text) => text.trim(), (error) => `gone:${error.code}`);
   /** A handle whose token write fails, as on a full disk. */
   const muteToken = async (...args) => {
@@ -89,6 +92,48 @@ try {
   }
 
   assert(warnings.length === 0, 'none of this degraded to unlocked mode');
+
+  // A stale lock is broken — by one waiter at a time. While another breaker
+  // holds the breaking lock, the stale lock stays: removing it now could take
+  // the lock that breaker is about to create for itself. The waiter times out
+  // and proceeds unlocked, as for any lock that stays busy.
+  {
+    const { withNotesLock } = build(lockFile, { timeoutMs: 300 });
+    await writeFile(lockFile, '99999');
+    const stale = new Date(Date.now() - 60000);
+    await utimes(lockFile, stale, stale);
+    await writeFile(breakFile, '');
+    let held = null;
+    await withNotesLock(async (locked) => { held = locked; });
+    assert(held === false, 'with another breaker at work the waiter times out unlocked');
+    assert((await readLock()) === '99999', 'a stale lock is left alone while another breaker is at work');
+    assert(await exists(breakFile), "the other breaker's lock is not lifted while it is fresh");
+    await rm(breakFile);
+    assert(warnings.length === 1 && warnings[0].includes('stayed busy'), 'the timeout is logged once');
+  }
+
+  // A breaker that died leaves its lock behind; one that old is abandoned,
+  // and the stale notes lock is broken on the pass that lifts it.
+  {
+    const { withNotesLock } = build(lockFile);
+    const abandoned = new Date(Date.now() - 60000);
+    await writeFile(breakFile, '');
+    await utimes(breakFile, abandoned, abandoned);
+    let held = null;
+    const result = await withNotesLock(async (locked) => { held = locked; return 'done'; });
+    assert(held === true && result === 'done', 'an abandoned breaking lock is lifted and the stale notes lock broken');
+    assert(!(await exists(lockFile)) && !(await exists(breakFile)), 'the broken lock and the lifting breaker\'s own lock both leave nothing behind');
+  }
+
+  // A fresh lock is never mistaken for a stale one, breaker's lock or not.
+  {
+    const { withNotesLock } = build(lockFile, { timeoutMs: 300 });
+    await writeFile(lockFile, 'live:owner\n');
+    let held = null;
+    await withNotesLock(async (locked) => { held = locked; });
+    assert(held === false && (await readLock()) === 'live:owner', 'a lock younger than the stale age is never removed');
+    await rm(lockFile);
+  }
   console.log('lock owner test passed');
 } finally {
   await rm(dir, { recursive: true, force: true });

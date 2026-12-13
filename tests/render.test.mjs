@@ -117,6 +117,47 @@ assert(importModal.text.includes('L:data.importConfirm') && importModal.text.inc
   'the import modal carries confirm and cancel actions');
 assert(importModal.text.includes('L:data.importReplaceHint'), 'a replacing import carries the overwrite warning');
 
+// "Clear all backups": a menu entry that opens a question, and the question
+// itself — the count, what cannot be undone, and nothing to click when there
+// is nothing to remove or a purge is already running.
+const find = (node, match, found = []) => {
+  if (node === null || node === undefined || typeof node !== 'object') return found;
+  if (Array.isArray(node)) {
+    for (const child of node) find(child, match, found);
+    return found;
+  }
+  if (match(node)) found.push(node);
+  find(node.props?.children, match, found);
+  find(node.children, match, found);
+  return found;
+};
+const carries = (node, text) => Array.isArray(node.children) && node.children.includes(text);
+const purgeEntry = find(renderWith({ ready: true, menuOpen: true }), (node) => node.type === 'button' && carries(node, 'L:data.clearBackups'))[0];
+assert(purgeEntry && purgeEntry.props.role === 'menuitem' && typeof purgeEntry.props.onClick === 'function',
+  'the overflow menu carries "Clear all backups" as a menu item');
+
+const question = (states) => find(renderWith({ ready: true, ...states }), (node) => node.props?.role === 'dialog')[0];
+const actions = (dialog) => find(dialog, (node) => node.type === 'button');
+const asked = question({ backupPurge: { count: 4 } });
+const askedText = collect(asked).text.join('\n');
+assert(askedText.includes('L:data.clearBackupsTitle') && askedText.includes('L:data.clearBackupsCount 4')
+  && askedText.includes('L:data.clearBackupsNote'),
+  'the purge question states how many snapshots go and that it cannot be undone');
+const purgeCancel = actions(asked).find((node) => carries(node, 'L:data.clearBackupsCancel'));
+assert(purgeCancel && purgeCancel.props.autoFocus === true,
+  'keyboard focus lands in the question, on the button that does nothing');
+const purgeConfirm = actions(asked).find((node) => carries(node, 'L:data.clearBackupsConfirm'));
+assert(actions(asked).some((node) => carries(node, 'L:data.clearBackupsCancel'))
+  && purgeConfirm && purgeConfirm.props.disabled === false && typeof purgeConfirm.props.onClick === 'function',
+  'the question offers cancel, and a confirm that runs the purge');
+const nothing = question({ backupPurge: { count: 0 } });
+assert(collect(nothing).text.includes('L:data.clearBackupsNone')
+  && actions(nothing).find((node) => carries(node, 'L:data.clearBackupsConfirm')).props.disabled === true,
+  'with no snapshot to remove the question says so and cannot be confirmed');
+const running = actions(question({ backupPurge: { count: 4 }, purging: true }));
+assert(running.length === 2 && running.every((node) => node.props.disabled === true),
+  'while the purge runs, neither button can be pressed');
+
 // Bulk-selection mode: the bulk bar with its actions must exist.
 const bulk = collect(renderWith({ ready: true, notes: [note], selectMode: true, selectedIds: new Set(['n1']) }));
 assert(bulk.cls.includes('dsh-sp__bulkBar'), 'select mode renders the bulk bar');

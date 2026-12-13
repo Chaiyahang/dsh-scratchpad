@@ -23,6 +23,8 @@ const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const MAX_TEXT_LENGTH = 1_000_000;
 const DEFAULT_LIST_LIMIT = 20;
 const MAX_LIST_LIMIT = 100;
+/** How much of a note's head a list preview folds; only its first 120 characters are ever shown. */
+const PREVIEW_SCAN_CHARS = 1000;
 /**
  * scratchpad_read hands the model one part of a note at this size. A note may
  * hold a million characters; as a single tool result that would overflow the
@@ -47,6 +49,8 @@ const IMPORT_MAX_BYTES = 100 * 1024 * 1024;
 /** Attachment payload cap for JSON exports; aligned with the import cap so anything exportable re-imports. */
 const EXPORT_MAX_BYTES = IMPORT_MAX_BYTES;
 const MAX_IMPORT_NOTES = 5000;
+/** Attachment files one import may stage, whatever their size: a backup is bounded in files as well as in bytes. */
+const MAX_IMPORT_ATTACHMENTS = 5000;
 /** How often the orphan attachment sweep runs. */
 const GC_INTERVAL_MS = 60 * 60 * 1000;
 const MAX_TAGS = 12;
@@ -58,12 +62,27 @@ const DELETE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 /** Daily snapshots live under this folder (inside the data directory); this many survive rotation. */
 const SNAPSHOT_DIR = 'snapshots';
 const SNAPSHOT_KEEP = 7;
+/** A snapshot is built under this prefix and only moved to its dated name once complete. */
+const SNAPSHOT_SCRATCH = '.building-';
+/** Windows refuses to rename a directory while anything holds a file inside it open; the refusal usually passes. */
+const SNAPSHOT_RENAME_TRIES = 4;
+const SNAPSHOT_RENAME_DELAY_MS = 50;
 /** Prior texts kept per note, newest first; the file lives outside notes.json. */
 const MAX_NOTE_HISTORY = 10;
 /** Uploads not yet referenced by a note stay recoverable this long; after it the sweep reclaims them. */
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 /** Hard cap on tracked pending uploads; the oldest entries give way first. */
 const PENDING_MAX = 500;
+/**
+ * Uploads and imports are written under this folder (inside the data
+ * directory) and moved into `files/` only where a note or the pending list
+ * protects them. A file in `files/` that nothing references yet is an orphan
+ * to the next sweep — including one run by another host process, which cannot
+ * see this process's in-memory registrations.
+ */
+const STAGING_DIR = 'staging';
+/** A staged file this old belongs to an upload or import that died; the sweep reclaims it. */
+const STAGING_TTL_MS = 60 * 60 * 1000;
 /** Mutations hold this lock so two host processes sharing the data directory cannot interleave check-and-write. */
 const NOTES_LOCK_TIMEOUT_MS = 5000;
 /** A lock older than this belongs to a crashed holder and may be broken. */
@@ -78,6 +97,8 @@ const HISTORY_MERGE_WINDOW_MS = 10 * 60 * 1000;
 /** Store files and directories are private to the user: a note may hold anything. */
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;
+/** The newest instant a Date can represent; a stored time past it is replaced, not thrown on. */
+const MAX_TIME_MS = 8.64e15;
 
 /** A request-level failure with the HTTP status the channel should report. */
 class HttpError extends Error {
@@ -90,11 +111,14 @@ class HttpError extends Error {
 export function apply(ctx) {
   const baseDir = resolveBaseDir(ctx);
   const filesDir = join(baseDir, 'files');
+  const stagingDir = join(baseDir, STAGING_DIR);
   const notesFile = join(baseDir, 'notes.json');
   /** One-generation copy of the last good document, rotated in before every write. */
   const backupFile = `${notesFile}.bak`;
   /** Cross-process write gate; held for the duration of one mutation. */
   const lockFile = `${notesFile}.lock`;
+  /** Held only while a stale notes lock is being broken (see breakStaleLock). */
+  const breakFile = `${lockFile}.break`;
 
   /** `{ revision, notes }`, loaded once and kept in memory. */
   let cache = null;
@@ -235,29 +259,79 @@ export function apply(ctx) {
     await mkdir(filesDir, { recursive: true, mode: DIR_MODE });
     const body = `${JSON.stringify({ version: DATA_VERSION, revision: cache.revision, notes: cache.notes }, null, 2)}\n`;
     const temp = `${notesFile}.${process.pid}.tmp`;
-    const backupTemp = `${backupFile}.${process.pid}.tmp`;
     await writeFile(temp, body, { encoding: 'utf8', mode: FILE_MODE });
     // Rotate the current document aside before replacing it, so the previous
-    // good generation survives a crash mid-write or a corrupting fault. The
-    // rotation is a hard link — zero bytes copied; the old inode simply lives
-    // on as the backup once the rename below swaps in the new document.
-    try {
-      await link(notesFile, backupTemp);
-      await rename(backupTemp, backupFile);
-    } catch (error) {
-      if (error?.code !== 'ENOENT') {
-        try {
-          await copyFile(notesFile, backupTemp);
-          await rename(backupTemp, backupFile);
-        } catch {}
-      }
-    }
+    // good generation survives a crash mid-write or a corrupting fault.
+    await rotateBackup();
     await rename(temp, notesFile);
     diskStamp = await stampOf(notesFile);
   }
 
+  /**
+   * Make notes.json.bak the document as it is on disk right now. Normally a
+   * hard link — zero bytes copied; the old inode simply lives on as the
+   * backup once a new document is renamed into place. `copy` gives the backup
+   * an inode of its own instead: for a backup that is to hold the *live*
+   * document, a link would leave the two the same file, and anything that
+   * corrupted one in place would take the other with it.
+   * ENOENT is the first write: nothing to keep yet.
+   */
+  async function rotateBackup(copy = false) {
+    const backupTemp = `${backupFile}.${process.pid}.tmp`;
+    let failure;
+    try {
+      if (copy) await copyFile(notesFile, backupTemp);
+      else await link(notesFile, backupTemp);
+      await rename(backupTemp, backupFile);
+      return;
+    } catch (error) {
+      failure = error;
+    }
+    if (failure?.code === 'ENOENT') return;
+    try {
+      await copyFile(notesFile, backupTemp);
+      await rename(backupTemp, backupFile);
+    } catch {}
+  }
+
   function delay(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /**
+   * Remove the notes lock once its holder is gone (its age says so). Judging
+   * a lock stale and removing it are two steps, so two waiters could both
+   * judge the same lock stale — and the second removal would take the lock
+   * the first waiter had just created for itself, leaving two writers inside.
+   * Breaking therefore takes a lock of its own: one breaker at a time, and
+   * the lock a breaker finds is the one it judged stale, never a fresh one.
+   */
+  async function breakStaleLock() {
+    let breaker = null;
+    try {
+      try {
+        breaker = await open(breakFile, 'wx', FILE_MODE);
+      } catch (error) {
+        if (error?.code !== 'EEXIST') return;
+        // A breaker that died mid-way leaves this behind. It is held for
+        // milliseconds, so one this old is abandoned: lift it, and let the
+        // next pass take it.
+        const held = await stat(breakFile).catch(() => null);
+        if (held !== null && Date.now() - held.mtimeMs > NOTES_LOCK_STALE_MS) await unlink(breakFile).catch(() => {});
+        return;
+      }
+      const stats = await stat(lockFile).catch(() => null);
+      if (stats === null || Date.now() - stats.mtimeMs <= NOTES_LOCK_STALE_MS) return;
+      await unlink(lockFile).catch(() => {});
+    } finally {
+      if (breaker !== null) {
+        // Released only while it is still the one this process created.
+        const held = await breaker.stat().catch(() => null);
+        await breaker.close().catch(() => {});
+        const now = await stat(breakFile).catch(() => null);
+        if (held !== null && now !== null && held.ino === now.ino) await unlink(breakFile).catch(() => {});
+      }
+    }
   }
 
   /**
@@ -285,12 +359,7 @@ export function apply(ctx) {
           ctx.logger?.warn?.('scratchpad: notes lock stayed busy; applying the change without it (the stamp check still guards)');
           return task(false);
         }
-        try {
-          const stats = await stat(lockFile);
-          if (Date.now() - stats.mtimeMs > NOTES_LOCK_STALE_MS) {
-            await unlink(lockFile).catch(() => {});
-          }
-        } catch {}
+        await breakStaleLock();
         await delay(25);
       }
     }
@@ -402,22 +471,43 @@ export function apply(ctx) {
     historyStamp = await stampOf(historyFile);
   }
 
+  /** The recorded versions of one note: its own entry, never what its id finds on the prototype (`constructor`). */
+  function historyOf(doc, id) {
+    return Object.hasOwn(doc.entries, id) && Array.isArray(doc.entries[id]) ? doc.entries[id] : [];
+  }
+
   /**
    * Push the outgoing text of a note onto its history. Auto-saves merge by
    * the burst window; checkpoints record unconditionally. Called INSIDE the
    * notes lock (never enqueue from here — that would deadlock), and its own
    * failures are logged, never allowed to fail the save itself.
+   *
+   * Returns whether an entry was added. With `persist` false the entry only
+   * reaches memory and the caller writes the file once for the whole batch
+   * (persistHistory): the document is rewritten whole, so one rewrite per
+   * note is quadratic — handleImport replaces hundreds at a time.
    */
-  async function recordHistory(note, checkpoint) {
-    if (!note || typeof note.id !== 'string' || typeof note.text !== 'string') return;
+  async function recordHistory(note, checkpoint, persist = true) {
+    if (!note || typeof note.id !== 'string' || typeof note.text !== 'string') return false;
     try {
       const doc = await loadHistory();
-      const entries = doc.entries[note.id] || (doc.entries[note.id] = []);
+      const entries = historyOf(doc, note.id).length > 0 ? doc.entries[note.id] : (doc.entries[note.id] = []);
       const newest = entries[0];
-      if (newest && newest.text === note.text) return;
-      if (checkpoint !== true && newest && note.updatedAt - newest.updatedAt < HISTORY_MERGE_WINDOW_MS) return;
+      if (newest && newest.text === note.text) return false;
+      if (checkpoint !== true && newest && note.updatedAt - newest.updatedAt < HISTORY_MERGE_WINDOW_MS) return false;
       entries.unshift({ text: note.text, updatedAt: note.updatedAt });
       if (entries.length > MAX_NOTE_HISTORY) entries.length = MAX_NOTE_HISTORY;
+      if (persist) await writeHistory();
+      return true;
+    } catch (error) {
+      ctx.logger?.warn?.('scratchpad: could not record note history:', error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  }
+
+  /** Write the history document as it stands in memory: the one rewrite at the end of a batched recording. */
+  async function persistHistory() {
+    try {
       await writeHistory();
     } catch (error) {
       ctx.logger?.warn?.('scratchpad: could not record note history:', error instanceof Error ? error.message : String(error));
@@ -431,7 +521,7 @@ export function apply(ctx) {
       const doc = await loadHistory();
       let changed = false;
       for (const id of ids) {
-        if (doc.entries[id]) {
+        if (Object.hasOwn(doc.entries, id)) {
           delete doc.entries[id];
           changed = true;
         }
@@ -511,7 +601,7 @@ export function apply(ctx) {
     // The client hides the history button for notes without recorded versions,
     // so each live note carries its count (history is in memory — free here).
     const hist = await loadHistory();
-    const withCount = (note) => ({ ...note, historyCount: hist.entries[note.id]?.length ?? 0 });
+    const withCount = (note) => ({ ...note, historyCount: historyOf(hist, note.id).length });
     if (includeTrash && !trash && !archive) {
       // Combined poll: all three lists in one response; one revision covers all.
       return json({
@@ -557,6 +647,14 @@ export function apply(ctx) {
       if (baseUpdatedAt !== null && state.notes[index].updatedAt !== baseUpdatedAt) {
         stored = state.notes[index];
         return false;
+      }
+      // A thumbnail is the Host's cache for an image (see handleSetThumb). A
+      // save that sends the image without one — a copy the panel held before
+      // the thumbnail was filed — keeps the thumbnail already filed.
+      for (const attachment of note.attachments) {
+        if (attachment.thumbName) continue;
+        const filed = state.notes[index].attachments.find((item) => item.id === attachment.id)?.thumbName;
+        if (filed) attachment.thumbName = filed;
       }
       // A note already past the cap (an old import, an earlier build's
       // append) stays editable — it just must not grow.
@@ -718,6 +816,30 @@ export function apply(ctx) {
     return json({ ok: true });
   }
 
+  /**
+   * Record the thumbnail the panel made for an image that arrived without one
+   * (attached by the Agent, or brought in by an import: only the panel's own
+   * upload makes one). The thumbnail is cache, not content — the note's text
+   * and update time stay as they were, so the feed keeps its order and an
+   * open editor never sees a conflict over it.
+   */
+  async function handleSetThumb(request) {
+    const body = await readBody(request);
+    const id = typeof body?.id === 'string' ? body.id : '';
+    const attachmentId = typeof body?.attachmentId === 'string' ? body.attachmentId : '';
+    const thumbName = typeof body?.thumbName === 'string' ? body.thumbName : '';
+    if (!/^[A-Za-z0-9-]{1,80}$/.test(id) || !/^[A-Za-z0-9-]{1,80}$/.test(attachmentId)) throw badRequest('missing note or attachment id');
+    if (!/^[A-Za-z0-9-]{1,80}(?:\.[A-Za-z0-9]{1,10})?$/.test(thumbName)) throw badRequest('missing thumbnail name');
+    const applied = await mutate((state) => {
+      const note = state.notes.find((item) => item.id === id && !item.deletedAt);
+      const attachment = note?.attachments.find((item) => item.id === attachmentId);
+      if (!attachment || attachment.kind !== 'image' || attachment.thumbName === thumbName) return false;
+      attachment.thumbName = thumbName;
+      return true;
+    });
+    return json({ ok: true, applied: applied === true });
+  }
+
   async function handleExport(request, idFilter = null) {
     const url = new URL(request.url);
     const withAttachments = url.searchParams.get('attachments') !== '0';
@@ -855,6 +977,9 @@ export function apply(ctx) {
    * Merge a backup back in: same-id notes are replaced, new ids are appended.
    * Attachment ids are re-minted so a repeated import never collides with the
    * files it created last time; replaced notes' old files are removed.
+   *
+   * A backup is outside input, so it meets the caps where it enters: a note
+   * past the text limit is left out and counted, never stored whole.
    */
   async function handleImport(request) {
     const declared = Number(request.headers.get('content-length') || 0);
@@ -865,13 +990,16 @@ export function apply(ctx) {
       throw badRequest('not a scratchpad export');
     }
     const rawNotes = Array.isArray(document.notes) ? document.notes.slice(0, MAX_IMPORT_NOTES) : [];
+    /** Each note the store will take, with the files it is about to reference. */
+    const staged = [];
+    /** Every file staged so far, for the rollback of a refused import. */
     const stagedFiles = [];
-    const stagedNotes = [];
     let totalBytes = 0;
     try {
       for (const raw of rawNotes) {
         if (raw === null || typeof raw !== 'object') continue;
-        const attachments = [];
+        if (typeof raw.text === 'string' && raw.text.length > MAX_TEXT_LENGTH) continue;
+        const files = [];
         const rawAttachments = Array.isArray(raw.attachments) ? raw.attachments : [];
         for (const rawAttachment of rawAttachments) {
           if (rawAttachment === null || typeof rawAttachment !== 'object') continue;
@@ -883,9 +1011,10 @@ export function apply(ctx) {
           if (bytes.byteLength > MAX_ATTACHMENT_BYTES) throw new HttpError(413, 'an attachment exceeds 25 MB');
           totalBytes += bytes.byteLength;
           if (totalBytes > IMPORT_MAX_BYTES) throw new HttpError(413, 'import is larger than 100 MB');
-          const saved = await saveAttachment(bytes, rawAttachment.name, rawAttachment.type, false);
-          stagedFiles.push(saved);
-          attachments.push(saved);
+          if (stagedFiles.length >= MAX_IMPORT_ATTACHMENTS) throw new HttpError(413, `an import carries at most ${MAX_IMPORT_ATTACHMENTS} attachments`);
+          const item = await stageAttachment(bytes, rawAttachment.name, rawAttachment.type);
+          stagedFiles.push(item);
+          files.push(item);
         }
         const note = readNote({
           id: raw.id,
@@ -894,25 +1023,33 @@ export function apply(ctx) {
           pinned: raw.pinned,
           createdAt: raw.createdAt,
           updatedAt: raw.updatedAt,
-          attachments,
+          attachments: files.map((item) => item.attachment),
         });
-        if (note !== null) {
-          note.deletedAt = 0;
-          stagedNotes.push(note);
+        if (note === null) {
+          // Nothing will reference this note's files; they go back at once.
+          await removeStaged(files);
+          continue;
         }
+        note.deletedAt = 0;
+        staged.push({ note, files });
       }
     } catch (error) {
-      await removeFiles(stagedFiles);
+      await removeStaged(stagedFiles);
       throw error;
     }
-    if (stagedNotes.length === 0) throw badRequest('the export contains no importable notes');
+    if (staged.length === 0) throw badRequest('the export contains no importable notes');
 
     // A merge replaces same-id notes wholesale; keep a snapshot so a bad
     // import can be rolled back by hand from snapshots/<ts>-pre-import/.
     await forceSnapshot('pre-import');
+    const landed = staged.flatMap((item) => item.files);
     const obsolete = await mutate(async (state) => {
+      // Under the lock the staged files move into `files/`: until this moment
+      // no sweep could see them, and from it on a note references each one.
+      for (const item of landed) await landAttachment(item.stagedPath, item.attachment.storedName);
       const removed = [];
-      for (const note of stagedNotes) {
+      let historyDirty = false;
+      for (const { note } of staged) {
         const index = state.notes.findIndex((item) => item.id === note.id);
         if (index < 0) {
           state.notes.push(note);
@@ -924,14 +1061,16 @@ export function apply(ctx) {
         const next = note.attachments.length === 0 && current.attachments.length > 0
           ? { ...note, attachments: current.attachments }
           : note;
-        if (current.text !== next.text) await recordHistory(current, true);
+        // Recorded in memory; the history document is rewritten once below.
+        if (current.text !== next.text) historyDirty = (await recordHistory(current, true, false)) || historyDirty;
         if (next.attachments !== current.attachments) removed.push(...current.attachments);
         state.notes[index] = next;
       }
+      if (historyDirty) await persistHistory();
       return removed;
     });
     await removeFiles(await unreferencedFiles(obsolete));
-    return json({ ok: true, imported: stagedNotes.length, skipped: rawNotes.length - stagedNotes.length });
+    return json({ ok: true, imported: staged.length, skipped: rawNotes.length - staged.length });
   }
 
   /** Earlier texts of one note, newest first. */
@@ -942,7 +1081,7 @@ export function apply(ctx) {
     const state = await readState();
     if (!state.notes.some((note) => note.id === id)) return json({ ok: true, history: [] });
     const doc = await loadHistory();
-    return json({ ok: true, history: doc.entries[id] || [] });
+    return json({ ok: true, history: historyOf(doc, id) });
   }
 
   async function handleFile(request) {
@@ -1053,8 +1192,21 @@ export function apply(ctx) {
     pendingStamp = await stampOf(pendingFile);
   }
 
-  async function saveAttachment(bytes, name, type, track = true) {
+  /**
+   * Write an upload outside `files/` and return it with the path it landed
+   * at. Everything that enters the store goes through here, so the display
+   * name and type are made single-line first: tools quote them, and a line
+   * break in either could pass for a line of the tool's own.
+   *
+   * The staged file is out of the orphan sweep's sight (it only reads
+   * `files/`). That is the point: until a note or the pending list references
+   * a file, only this process knows it is wanted — and the sweep of another
+   * host process cannot. The caller moves it into place with landAttachment.
+   */
+  async function stageAttachment(bytes, rawName, rawType) {
     const id = newId();
+    const name = singleLine(rawName, 'attachment');
+    const type = singleLine(rawType);
     const kind = type.startsWith('image/') ? 'image' : 'file';
     const extension = extensionOf(name);
     const storedName = extension ? `${id}${extension}` : id;
@@ -1068,26 +1220,42 @@ export function apply(ctx) {
       const oldest = recentUploads.keys().next().value;
       if (oldest !== undefined) recentUploads.delete(oldest);
     }
+    await mkdir(stagingDir, { recursive: true, mode: DIR_MODE });
+    const stagedPath = join(stagingDir, storedName);
+    await writeFile(stagedPath, bytes, { mode: FILE_MODE });
+    return { attachment, stagedPath };
+  }
+
+  /** Move a staged upload into `files/`, where notes and the pending list reference it. */
+  async function landAttachment(stagedPath, storedName) {
     await mkdir(filesDir, { recursive: true, mode: DIR_MODE });
-    await writeFile(join(filesDir, storedName), bytes, { mode: FILE_MODE });
-    if (track) {
-      // Import passes track=false: its staged files become note-referenced or
-      // rolled back within the same request, so there is nothing to persist.
-      // Writers serialize through the mutation queue and the notes lock, so a
-      // concurrent first loadPending cannot lose the entry to a cache overwrite.
-      return enqueue(() => withNotesLock(async () => {
-        const list = await loadPending();
-        if (!list.some((item) => item.id === id)) list.push({ ...attachment, savedAt: Date.now() });
-        if (list.length > PENDING_MAX) list.splice(0, list.length - PENDING_MAX);
-        try {
-          await writePending();
-        } catch (error) {
-          ctx.logger?.warn?.('scratchpad: could not persist the pending upload:', error instanceof Error ? error.message : String(error));
-        }
-        return attachment;
-      }));
-    }
-    return attachment;
+    await rename(stagedPath, join(filesDir, storedName));
+  }
+
+  /** Discard staged files whose note never landed (a refused import). */
+  async function removeStaged(files) {
+    await Promise.all(files.map((item) => rm(item.stagedPath, { force: true }).catch(() => {})));
+  }
+
+  async function saveAttachment(bytes, name, type) {
+    const { attachment, stagedPath } = await stageAttachment(bytes, name, type);
+    // Under the lock the file lands and is registered as one step: no sweep —
+    // this process's or another host's — can run between the two and call it
+    // an orphan. Writers serialize through the mutation queue and the notes
+    // lock, so a concurrent first loadPending cannot lose the entry to a
+    // cache overwrite.
+    return enqueue(() => withNotesLock(async () => {
+      await landAttachment(stagedPath, attachment.storedName);
+      const list = await loadPending();
+      if (!list.some((item) => item.id === attachment.id)) list.push({ ...attachment, savedAt: Date.now() });
+      if (list.length > PENDING_MAX) list.splice(0, list.length - PENDING_MAX);
+      try {
+        await writePending();
+      } catch (error) {
+        ctx.logger?.warn?.('scratchpad: could not persist the pending upload:', error instanceof Error ? error.message : String(error));
+      }
+      return attachment;
+    }));
   }
 
   async function removeFiles(attachments) {
@@ -1154,7 +1322,29 @@ export function apply(ctx) {
         orphans.push({ storedName: name });
       }
       if (orphans.length > 0) await removeFiles(orphans);
+      await sweepStaging(now);
+      await sweepSnapshotScratch(now);
     }));
+  }
+
+  /**
+   * Reclaim the staged files an upload or import left behind when it died. A
+   * live one is moved into `files/` moments after it is written, so age alone
+   * tells the two apart — and the sweeping process is not special: the file
+   * may belong to either host.
+   */
+  async function sweepStaging(now) {
+    let entries;
+    try {
+      entries = await readdir(stagingDir);
+    } catch {
+      return;
+    }
+    for (const name of entries) {
+      const path = join(stagingDir, name);
+      const stats = await stat(path).catch(() => null);
+      if (stats !== null && stats.isFile() && now - stats.mtimeMs > STAGING_TTL_MS) await rm(path, { force: true }).catch(() => {});
+    }
   }
 
   /**
@@ -1193,41 +1383,113 @@ export function apply(ctx) {
    * into snapshots/<timestamp>/. Attachments are hard linked, so a snapshot
    * costs near-zero bytes on APFS/ext4 and files hard-deleted later stay
    * recoverable for as long as the snapshot folder survives rotation.
+   *
+   * The snapshot is built under a scratch name and moved into place whole,
+   * under the notes lock, so a folder that carries a date is always complete.
+   * A crash — or "Clear all backups" in the other host process — can cut a
+   * build short, but then it leaves at most the scratch folder: no snapshot,
+   * never taken for today's, swept once it is stale.
    */
   async function takeSnapshot(label) {
     return enqueue(async () => {
       const state = await load();
-      const dir = join(baseDir, SNAPSHOT_DIR, snapshotStamp(label));
-      const snapshotFiles = join(dir, 'files');
-      await mkdir(snapshotFiles, { recursive: true, mode: DIR_MODE });
-      const body = JSON.stringify({ version: DATA_VERSION, revision: state.revision, notes: state.notes }, null, 2) + '\n';
-      await writeFile(join(dir, 'notes.json'), body, { encoding: 'utf8', mode: FILE_MODE });
-      const names = new Set();
-      for (const note of state.notes) {
-        for (const attachment of note.attachments) {
-          names.add(attachment.storedName);
-          if (attachment.thumbName) names.add(attachment.thumbName);
+      const root = join(baseDir, SNAPSHOT_DIR);
+      const dir = join(root, snapshotStamp(label));
+      const scratch = join(root, SNAPSHOT_SCRATCH + process.pid + '-' + randomUUID().slice(0, 8));
+      const scratchFiles = join(scratch, 'files');
+      let failure = null;
+      try {
+        await mkdir(scratchFiles, { recursive: true, mode: DIR_MODE });
+        const body = JSON.stringify({ version: DATA_VERSION, revision: state.revision, notes: state.notes }, null, 2) + '\n';
+        await writeFile(join(scratch, 'notes.json'), body, { encoding: 'utf8', mode: FILE_MODE });
+        const names = new Set();
+        for (const note of state.notes) {
+          for (const attachment of note.attachments) {
+            names.add(attachment.storedName);
+            if (attachment.thumbName) names.add(attachment.thumbName);
+          }
         }
-      }
-      await Promise.all([...names].map(async (name) => {
-        const from = join(filesDir, name);
-        const to = join(snapshotFiles, name);
-        try {
-          await link(from, to);
-        } catch (error) {
-          if (error?.code === 'ENOENT') return;
+        const captured = new Set();
+        await Promise.all([...names].map(async (name) => {
+          const from = join(filesDir, name);
+          const to = join(scratchFiles, name);
           try {
-            await copyFile(from, to);
+            try {
+              await link(from, to);
+            } catch (error) {
+              if (error?.code === 'ENOENT') return;
+              await copyFile(from, to);
+            }
+            captured.add(name);
           } catch (copyError) {
             // A snapshot missing an attachment is a silent data-loss hole; say so.
             ctx.logger?.warn?.('scratchpad: snapshot could not capture attachment ' + name + ': '
               + (copyError instanceof Error ? copyError.message : String(copyError)));
           }
+        }));
+        // A purge in the other host process holds the notes lock, as the move
+        // below does: it has either run by now — and then what it deleted
+        // fails this check — or it waits until the snapshot is in place.
+        const present = new Set(await readdir(scratchFiles).catch(() => []));
+        for (const name of captured) {
+          if (!present.has(name)) throw new Error(`the snapshot folder went away mid-build (missing ${name})`);
         }
-      }));
+        await withNotesLock(async () => {
+          await mkdir(root, { recursive: true, mode: DIR_MODE });
+          await publishSnapshot(scratch, dir);
+        });
+      } catch (error) {
+        failure = error;
+      }
+      // Gone with the move; whatever a cut-short build left goes here.
+      await rm(scratch, { recursive: true, force: true }).catch(() => {});
+      if (failure) throw failure;
       await rotateSnapshots();
       return dir;
     });
+  }
+
+  /**
+   * Move a built snapshot under its dated name: true when it moved. False
+   * when a folder of that name is already there — the other host process
+   * published this very millisecond — and this build is dropped for it.
+   * Windows refuses to rename a directory while anything holds a file inside
+   * it open, an antivirus scan of a file just written being the usual one,
+   * and the refusal passes by itself: it gets a few retries.
+   */
+  async function publishSnapshot(scratch, dir) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await rename(scratch, dir);
+        return true;
+      } catch (error) {
+        if (await stat(dir).then(() => true, () => false)) return false;
+        if ((error?.code !== 'EPERM' && error?.code !== 'EBUSY') || attempt >= SNAPSHOT_RENAME_TRIES) throw error;
+        await delay(SNAPSHOT_RENAME_DELAY_MS * (attempt + 1));
+      }
+    }
+  }
+
+  /**
+   * A build that was cut short (a crash, a kill) leaves its scratch folder
+   * behind. Past the staging TTL nothing is still building.
+   */
+  async function sweepSnapshotScratch(now) {
+    const root = join(baseDir, SNAPSHOT_DIR);
+    let entries;
+    try {
+      entries = await readdir(root);
+    } catch {
+      return;
+    }
+    for (const name of entries) {
+      if (!name.startsWith(SNAPSHOT_SCRATCH)) continue;
+      const path = join(root, name);
+      const stats = await stat(path).catch(() => null);
+      if (stats !== null && stats.isDirectory() && now - stats.mtimeMs > STAGING_TTL_MS) {
+        await rm(path, { recursive: true, force: true }).catch(() => {});
+      }
+    }
   }
 
   /** Keep only the newest SNAPSHOT_KEEP snapshot folders. */
@@ -1271,6 +1533,46 @@ export function apply(ctx) {
     });
   }
 
+  /** How many snapshots exist: what "Clear all backups" would remove. */
+  async function handleSnapshotCount() {
+    try {
+      return json({ ok: true, count: (await readdir(join(baseDir, SNAPSHOT_DIR))).length });
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+      return json({ ok: true, count: 0 });
+    }
+  }
+
+  /**
+   * "Clear all backups". Emptying the trash snapshots the notes first, and
+   * the rotated backup keeps the generation before the last write, so a note
+   * deleted for good stays readable in both. This is the way to be rid of
+   * it: every snapshot goes, and notes.json.bak becomes a copy of the live
+   * document — the recovery copy stays, what it held goes. The notes
+   * themselves are not touched. Nothing here comes back, so the request has
+   * to say so.
+   */
+  async function handleClearSnapshots(request) {
+    if ((await readBody(request))?.confirm !== true) throw badRequest('clearing the backups needs confirm: true');
+    const root = join(baseDir, SNAPSHOT_DIR);
+    const removed = await enqueue(() => withNotesLock(async () => {
+      let count = 0;
+      try {
+        count = (await readdir(root)).length;
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error;
+      }
+      // The other host process may be building a snapshot in here right now.
+      // Its build fails once the folder is gone from under it — give it a
+      // moment to finish linking, so this does not fail on a folder that
+      // refills while it is being emptied.
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      await rotateBackup(true);
+      return count;
+    }));
+    return json({ ok: true, removed });
+  }
+
   // -------------------------------------------------------------------
   // Agent tools
   // -------------------------------------------------------------------
@@ -1289,7 +1591,10 @@ export function apply(ctx) {
   }
 
   function previewOf(note) {
-    const text = note.text.replace(/\s+/g, ' ').trim();
+    // Only the head of a note can reach its preview, so only the head is
+    // folded: a million-character note must not be re-scanned per list call.
+    const start = /\S/.exec(note.text)?.index ?? note.text.length;
+    const text = note.text.slice(start, start + PREVIEW_SCAN_CHARS).replace(/\s+/g, ' ').trim();
     if (text === '') return '(empty note)';
     return text.length > 120 ? `${text.slice(0, 120)}…` : text;
   }
@@ -1443,9 +1748,13 @@ export function apply(ctx) {
         const state = await readState();
         const matching = visibleNotes(state)
           .filter((note) => tag === '' || note.tags.some((item) => foldText(item) === tag))
-          .filter((note) => keywords.every((keyword) => foldText(note.text).includes(keyword)
-            || note.tags.some((item) => foldText(item).includes(keyword))
-            || note.attachments.some((item) => foldText(item.name).includes(keyword))))
+          .filter((note) => {
+            // Folded once per note: per keyword it normalized the whole text again.
+            const text = foldText(note.text);
+            return keywords.every((keyword) => text.includes(keyword)
+              || note.tags.some((item) => foldText(item).includes(keyword))
+              || note.attachments.some((item) => foldText(item.name).includes(keyword)));
+          })
           .sort((left, right) => right.updatedAt - left.updatedAt);
         if (matching.length === 0) return 'No scratchpad note matches those keywords.';
         const shown = Math.min(matching.length, limit);
@@ -1742,9 +2051,11 @@ export function apply(ctx) {
         { path: `${API}/notes/history`, handlers: { GET: handleNoteHistory } },
         { path: `${API}/files`, handlers: { GET: handleFile, POST: handleUpload } },
         { path: `${API}/files/delete`, handlers: { POST: handleDeleteFile } },
+        { path: `${API}/files/thumb`, handlers: { POST: handleSetThumb } },
         { path: `${API}/export`, handlers: { GET: handleExport, POST: handleExportPost } },
         { path: `${API}/export-md`, handlers: { POST: handleExportMarkdown } },
         { path: `${API}/import`, handlers: { POST: handleImport } },
+        { path: `${API}/snapshots`, handlers: { GET: handleSnapshotCount, POST: handleClearSnapshots } },
       ].map(({ path, handlers }) => ({
         path,
         methods: Object.keys(handlers),
@@ -1831,8 +2142,20 @@ function extensionOf(name) {
   return match ? match[0].toLowerCase() : '';
 }
 
+/** A stored time: the given instant when a Date can represent it, otherwise now. */
 function toTime(value) {
-  return Number.isFinite(value) && value > 0 ? Math.round(value) : Date.now();
+  return Number.isFinite(value) && value > 0 && value <= MAX_TIME_MS ? Math.round(value) : Date.now();
+}
+
+/**
+ * A name or type as one line: runs of whitespace and control characters
+ * (line breaks, zero-width marks) collapse to a single space. Attachment
+ * metadata is quoted in tool output, where a break in it could pass for a
+ * line of the tool's own.
+ */
+function singleLine(value, fallback = '') {
+  const text = typeof value === 'string' ? value.replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 200) : '';
+  return text === '' ? fallback : text;
 }
 
 function readAttachment(input) {
@@ -1843,8 +2166,10 @@ function readAttachment(input) {
   if (!/^[A-Za-z0-9-]{1,80}$/.test(id)) return null;
   if (!/^[A-Za-z0-9-]{1,80}(?:\.[A-Za-z0-9]{1,10})?$/.test(storedName)) return null;
   if (thumbName !== '' && !/^[A-Za-z0-9-]{1,80}(?:\.[A-Za-z0-9]{1,10})?$/.test(thumbName)) return null;
-  const name = typeof input.name === 'string' ? input.name.slice(0, 200) : 'attachment';
-  const type = typeof input.type === 'string' ? input.type.slice(0, 200) : '';
+  // Read back through the rule that wrote them, so a name stored by an earlier
+  // build cannot carry a line break into a tool's output either.
+  const name = singleLine(input.name, 'attachment');
+  const type = singleLine(input.type);
   const size = Number.isFinite(input.size) && input.size >= 0 ? Math.round(input.size) : 0;
   const kind = input.kind === 'image' ? 'image' : 'file';
   return { id, name, type, size, kind, storedName, thumbName: thumbName || null };

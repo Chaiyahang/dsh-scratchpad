@@ -7,9 +7,14 @@ import { apply } from '../index.js';
  * One isolated Host fixture: a temp data directory, a connection registry that
  * enforces the real "one route per path" rule, captured tools, and stubbed
  * timers so the route watchdog never keeps the process alive.
+ *
+ * `dir` is the data directory to use; by default a fresh one is created (and
+ * owned: cleanup removes it). Passing another harness's dir makes this a
+ * second host process on a shared store — web and desktop opened together.
+ * Clean up the guest first, then the owner.
  */
-export async function createHarness() {
-  const dir = await mkdtemp(join(os.tmpdir(), 'dsh-scratchpad-test-'));
+export async function createHarness(dir = null) {
+  const root = dir ?? await mkdtemp(join(os.tmpdir(), 'dsh-scratchpad-test-'));
   const routes = new Map();
   const tools = [];
   const warnings = [];
@@ -46,7 +51,7 @@ export async function createHarness() {
       info() {},
     },
     get(name) {
-      if (name === 'dshHomePath') return (...parts) => join(dir, ...parts);
+      if (name === 'dshHomePath') return (...parts) => join(root, ...parts);
       if (name === 'connection') return connection;
       return undefined;
     },
@@ -100,7 +105,7 @@ export async function createHarness() {
   };
 
   return {
-    dir,
+    dir: root,
     routes,
     tools,
     warnings,
@@ -116,7 +121,7 @@ export async function createHarness() {
       // removed. Let those settle instead of racing them.
       for (let attempt = 0; ; attempt += 1) {
         try {
-          await rm(dir, { recursive: true, force: true });
+          await rm(root, { recursive: true, force: true });
           return;
         } catch (error) {
           if (attempt >= 40 || error.code !== 'ENOTEMPTY') throw error;

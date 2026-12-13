@@ -65,6 +65,16 @@ window.__ModuleLoader__.load({
         'archive.restore': 'Restore to notes',
         'data.exportMd': 'Export MD',
         'data.exportMdHint': 'Export every note as one Markdown file (text only, no attachments)',
+        'data.clearBackups': 'Clear all backups',
+        'data.clearBackupsHint': 'Delete every snapshot. The notes themselves stay; this cannot be undone',
+        'data.clearBackupsTitle': 'Clear all backups?',
+        'data.clearBackupsCount': 'Snapshots to delete:',
+        'data.clearBackupsNote': 'Daily snapshots, plus the ones taken before an import or an empty-trash. Your notes stay. This cannot be undone.',
+        'data.clearBackupsNone': 'There are no snapshots to clear.',
+        'data.clearBackupsConfirm': 'Clear',
+        'data.clearBackupsCancel': 'Cancel',
+        'data.backupsCleared': 'Backups cleared:',
+        'data.clearBackupsFailed': 'Could not clear the backups',
         'data.exportEmpty': '(empty)',
         'editor.copyCode': 'Copy',
         'file.screenshot': 'Screenshot',
@@ -84,6 +94,8 @@ window.__ModuleLoader__.load({
         'trash.confirmEmpty': 'Sure? Delete all',
         'trash.expiresPrefix': 'auto-deletes in',
         'trash.expiresSuffix': 'days',
+        'trash.emptied': 'Trash emptied. A snapshot taken just before still holds the notes — "Clear all backups" removes it.',
+        'trash.deletedForever': 'Deleted. Earlier snapshots may still hold it — "Clear all backups" removes them.',
         'todos.title': 'To-dos',
         'todos.empty': 'No open to-dos. Write "- [ ] something" in any note and it shows up here.',
         'todos.openGroup': 'Open',
@@ -162,6 +174,7 @@ window.__ModuleLoader__.load({
         'data.importInvalid': 'That file is not a scratchpad backup.',
         'data.importTooLarge': 'That file is larger than 100 MB and cannot be imported.',
         'data.importTruncated': 'Only the first 5000 notes are imported; left out:',
+        'data.importSkipped': 'skipped (invalid or over the text limit):',
         'data.importFailed': 'Import failed',
         'data.importNew': 'new notes',
         'data.importReplace': 'replaced notes',
@@ -179,7 +192,7 @@ window.__ModuleLoader__.load({
         'tags.remove': 'Remove tag',
         'tags.all': 'All',
         'tags.filter': 'Filter by tag',
-        'tags.privateHint': 'Notes with this tag are hidden from the Agent\'s tools.',
+        'tags.privateHint': 'Notes with this tag are hidden from the Agent\'s tools; clear it with the Private button on the note.',
         'note.private': 'Private',
         'note.privateTag': 'private',
         'note.privateOn': 'Mark this note private: the Agent\'s tools cannot see it.',
@@ -220,6 +233,16 @@ window.__ModuleLoader__.load({
         'archive.restore': '恢复到便签',
         'data.exportMd': '导出 MD',
         'data.exportMdHint': '把全部便签导出为一个 Markdown 文件（文本出口，不含附件）',
+        'data.clearBackups': '清除所有备份',
+        'data.clearBackupsHint': '删除全部快照（备份）。便签本身不受影响；此操作无法撤销',
+        'data.clearBackupsTitle': '清除所有备份？',
+        'data.clearBackupsCount': '将删除的快照：',
+        'data.clearBackupsNote': '包括每日快照，以及导入、清空回收站前自动留的快照。便签本身不受影响；此操作无法撤销。',
+        'data.clearBackupsNone': '当前没有快照可清除。',
+        'data.clearBackupsConfirm': '清除',
+        'data.clearBackupsCancel': '取消',
+        'data.backupsCleared': '已清除备份：',
+        'data.clearBackupsFailed': '清除备份失败',
         'data.exportEmpty': '（空）',
         'editor.copyCode': '复制',
         'file.screenshot': '截图',
@@ -239,6 +262,8 @@ window.__ModuleLoader__.load({
         'trash.confirmEmpty': '确认全部删除？',
         'trash.expiresPrefix': '剩',
         'trash.expiresSuffix': '天自动清除',
+        'trash.emptied': '回收站已清空；清理前的快照仍留有这些便签，可用「清除所有备份」抹除。',
+        'trash.deletedForever': '已删除；之前的快照里可能仍有备份，可用「清除所有备份」抹除。',
         'todos.title': '待办',
         'todos.empty': '没有未完成的待办。在便签里写「- [ ] 事情」，就会汇总到这里。',
         'todos.openGroup': '未完成',
@@ -317,6 +342,7 @@ window.__ModuleLoader__.load({
         'data.importInvalid': '不是有效的便签备份文件。',
         'data.importTooLarge': '文件超过 100 MB，无法导入。',
         'data.importTruncated': '只导入前 5000 条便签，未导入：',
+        'data.importSkipped': '未导入（格式无效或超过正文上限）：',
         'data.importFailed': '导入失败',
         'data.importNew': '新增',
         'data.importReplace': '替换',
@@ -334,7 +360,7 @@ window.__ModuleLoader__.load({
         'tags.remove': '移除标签',
         'tags.all': '全部',
         'tags.filter': '按标签筛选',
-        'tags.privateHint': '带此标签的便签对 Agent 工具不可见。',
+        'tags.privateHint': '带此标签的便签对 Agent 工具不可见；要取消，请用便签上的「私密」按钮。',
         'note.private': '私密',
         'note.privateTag': '私密',
         'note.privateOn': '设为私密：Agent 工具看不到这条便签。',
@@ -668,6 +694,20 @@ window.__ModuleLoader__.load({
       });
     }
 
+    /** How many snapshots "Clear all backups" would remove. */
+    function snapshotCountRemote() {
+      return apiJson(`${API}/snapshots`);
+    }
+
+    /** Remove every snapshot. The Host only does it for a request that says so. */
+    function clearSnapshotsRemote() {
+      return apiJson(`${API}/snapshots`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirm: true }),
+      });
+    }
+
     async function uploadAttachment(file) {
       const query = new URLSearchParams({ name: file.name || 'attachment', type: file.type || '' });
       const body = await apiJson(`${API}/files?${query.toString()}`, {
@@ -746,6 +786,36 @@ window.__ModuleLoader__.load({
           body: JSON.stringify({ id: attachment.id, storedName: attachment.storedName }),
         });
       } catch {}
+    }
+
+    /**
+     * File the thumbnail the panel just made for an image that came without
+     * one. The Host records it as cache — the note's text and update time stay
+     * as they were — so the feed keeps its order and an open editor never
+     * conflicts over it.
+     */
+    async function setThumbRemote(noteId, attachmentId, thumbName) {
+      await apiJson(`${API}/files/thumb`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: noteId, attachmentId, thumbName }),
+      });
+    }
+
+    /**
+     * Make the thumbnail for an image that arrived without one. Only the
+     * panel's own upload makes one, so an image the Agent attached or an
+     * import brought in has none — and the feed, which asks for the thumbnail
+     * route, then decodes the full image for every card that shows it.
+     */
+    async function backfillThumb(noteId, attachment) {
+      const blob = await fetchScratchpadBlob(attachment);
+      // decodeImage reads the type off the file, and the route serves exotic
+      // image types as opaque bytes: hand it the attachment's own type.
+      const thumb = blob ? await makeThumb(new File([blob], attachment.name, { type: attachment.type })) : null;
+      if (!thumb) return;
+      const uploaded = await uploadAttachment(thumb);
+      await setThumbRemote(noteId, attachment.id, uploaded.storedName);
     }
 
     function attachmentUrl(id, download, variant) {
@@ -930,10 +1000,20 @@ window.__ModuleLoader__.load({
       return String(value).normalize('NFKC').toLowerCase();
     }
 
-    /** Inline spans: code, bold, italic. Text stays plain React children. */
+    /**
+     * Inline spans: code, bold, italic. Text stays plain React children.
+     *
+     * The link alternative carries two negative lookaheads. Without them a
+     * "[" whose link never closes made the regex scan to the end of the text
+     * and backtrack — once per "[", quadratic: a hundred thousand characters
+     * of "[a[a[a…" froze the preview for ten seconds. Each attempt now stops
+     * at the next "[" (label) or "(" (target), which keeps the scan linear.
+     * The lookaheads are lazy on purpose: a greedy one runs to the end of the
+     * text first and walks back, which is the same rescan all over again.
+     */
     function renderInline(text, needle) {
       const source = String(text);
-      const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|\[[^\]\n]+\]\([^)\s]+\)|https?:[/][/][^\s<>()\u0022\u0027\u201c\u201d\u2018\u2019\u2026\u2014\u3000-\u303f\uff00-\uffef\u4e00-\u9fff]+)/g;
+      const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|\[(?![^\]\n]*?\[)[^\]\n]+\]\((?![^)\s]*?\()[^)\s]+\)|https?:[/][/][^\s<>()\u0022\u0027\u201c\u201d\u2018\u2019\u2026\u2014\u3000-\u303f\uff00-\uffef\u4e00-\u9fff]+)/g;
       const nodes = [];
       let cursor = 0;
       let index = 0;
@@ -1141,15 +1221,44 @@ window.__ModuleLoader__.load({
       return match[1] !== undefined ? match[1] : match[2] !== undefined ? match[2] : match[3];
     }
 
+    /** An opening <script or <style tag; stripElements drops the whole element. */
+    const REMOVED_ELEMENT = /<(script|style)\b/gi;
+    const REMOVED_CLOSE = { script: /<\/script>/gi, style: /<\/style>/gi };
+
+    /**
+     * Drop <script>/<style> elements. Searched with two anchored regexes
+     * instead of one lazy `[\s\S]*?`: on a paste whose element never closes,
+     * that rescans the rest of the text for every opening tag — quadratic,
+     * minutes for a few hundred KB, on the panel's own thread. An element
+     * left open stays in the text, as it did.
+     */
+    function stripElements(html) {
+      let kept = '';
+      let cursor = 0;
+      REMOVED_ELEMENT.lastIndex = 0;
+      for (let open; (open = REMOVED_ELEMENT.exec(html)) !== null;) {
+        const close = REMOVED_CLOSE[open[1].toLowerCase()];
+        close.lastIndex = open.index;
+        const shut = close.exec(html);
+        if (shut === null) break;
+        kept += html.slice(cursor, open.index);
+        cursor = shut.index + shut[0].length;
+        REMOVED_ELEMENT.lastIndex = cursor;
+      }
+      return kept + html.slice(cursor);
+    }
+
     /**
      * Convert clipboard HTML to Markdown; null when the HTML carries no real
      * formatting (those pastes keep the browser's plain-text default). A small
      * self-contained tokenizer — no DOMParser — so it runs and tests in Node:
      * headings, lists, tables, fenced code, blockquotes, links, images and
-     * inline marks; anything unrecognized keeps its text.
+     * inline marks; anything unrecognized keeps its text. It is scanned
+     * linearly throughout: a page can put anything on the clipboard, and the
+     * paste runs on the panel's thread.
      */
     function htmlToMarkdown(html) {
-      const source = String(html).replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '').trim();
+      const source = stripElements(String(html)).trim();
       if (source === '' || source.length > 500000) return null;
       if (!/<(?:h[1-6]|b[\s>]|strong|i[\s>]|em[\s>]|u[\s>]|s[\s>]|strike|del[\s>]|ul[\s>]|ol[\s>]|li[\s>]|table[\s>]|pre[\s>]|blockquote|a[\s>]|img[\s>]|br[\s>])/i.test(source)) return null;
 
@@ -1209,15 +1318,29 @@ window.__ModuleLoader__.load({
         inline += squeeze(decodeEntities(raw));
       };
 
-      const tagPattern = /<\/?([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g;
-      let cursor = 0;
-      let match;
-      while ((match = tagPattern.exec(source)) !== null) {
-        pushText(source.slice(cursor, match.index));
-        cursor = match.index + match[0].length;
-        const tag = match[1].toLowerCase();
-        const closing = match[0][1] === '/';
-        const attrs = match[2] || '';
+      const tagHead = /<\/?([a-zA-Z][a-zA-Z0-9]*)\b/y;
+      /** Start of the text not pushed yet: a "<" that opens no tag stays part of it. */
+      let text = 0;
+      for (let at = source.indexOf('<'); at >= 0;) {
+        // The closing ">" is looked up first. A "<" with none left after it
+        // opens no tag, and neither does any later "<" — so the scan ends
+        // here instead of re-reading the tail for each of them, as one
+        // backtracking regex did (quadratic on a paste like "<a <a <a …").
+        const end = source.indexOf('>', at);
+        if (end < 0) break;
+        tagHead.lastIndex = at;
+        const head = tagHead.exec(source);
+        if (head === null) {
+          at = source.indexOf('<', at + 1);
+          continue;
+        }
+        pushText(source.slice(text, at));
+        const token = source.slice(at, end + 1);
+        const attrs = source.slice(at + head[0].length, end);
+        const tag = head[1].toLowerCase();
+        const closing = token[1] === '/';
+        text = end + 1;
+        at = source.indexOf('<', text);
         if (preText !== null && !(closing && tag === 'pre')) continue;
         if (closing) {
           switch (tag) {
@@ -1330,7 +1453,7 @@ window.__ModuleLoader__.load({
           }
         }
       }
-      pushText(source.slice(cursor));
+      pushText(source.slice(text));
       emit();
       if (preText !== null) {
         blocks.push('```\n' + preText.replace(/\n+$/, '') + '\n```');
@@ -2580,6 +2703,10 @@ window.__ModuleLoader__.load({
       const [importing, setImporting] = useState(false);
       /** Staged import awaiting the merge-impact confirmation. */
       const [importPreview, setImportPreview] = useState(null);
+      /** Open "Clear all backups?" dialog: how many snapshots the purge would remove. */
+      const [backupPurge, setBackupPurge] = useState(null);
+      /** A purge is in flight; the dialog's buttons wait for it. */
+      const [purging, setPurging] = useState(false);
       const [tagDraft, setTagDraft] = useState('');
       const [selectedTag, setSelectedTag] = useState('');
       /** Whether the editor shows the note's earlier versions. */
@@ -2616,6 +2743,10 @@ window.__ModuleLoader__.load({
       /** The panel root, observed for width so breakpoints track the panel itself. */
       const panelRef = useRef(null);
       const draftTimerRef = useRef(0);
+      /** Images whose missing thumbnail was tried this session, so one that cannot be made is not retried on every refresh. */
+      const thumbTriedRef = useRef(new Set());
+      /** Thumbnails are made one at a time: each decodes a full-size image. */
+      const thumbQueueRef = useRef(Promise.resolve());
 
       const updateEditor = useCallback((next) => {
         editorRef.current = next;
@@ -2851,6 +2982,22 @@ window.__ModuleLoader__.load({
           window.removeEventListener('focus', refresh);
         };
       }, [ready, updateEditor, flush]);
+
+      // Images the panel did not upload itself arrive without a thumbnail (see
+      // backfillThumb). Make the missing ones once, as the upload path does,
+      // one image at a time; one that cannot be made is not tried again this
+      // session, or every refresh would download the full image anew.
+      useEffect(() => {
+        for (const note of [...notes, ...archived]) {
+          for (const attachment of note.attachments) {
+            if (attachment.kind !== 'image' || attachment.thumbName || thumbTriedRef.current.has(attachment.id)) continue;
+            thumbTriedRef.current.add(attachment.id);
+            thumbQueueRef.current = thumbQueueRef.current
+              .then(() => backfillThumb(note.id, attachment))
+              .catch(() => {});
+          }
+        }
+      }, [notes, archived]);
 
       useEffect(() => {
         if (!notice) return undefined;
@@ -3318,11 +3465,13 @@ window.__ModuleLoader__.load({
           try {
             await deleteNoteRemote(note.id, true);
             setTrashed((previous) => previous.filter((item) => item.id !== note.id));
+            // Said out loud: the snapshots taken before still hold the note.
+            setNotice(t('trash.deletedForever'));
           } catch (error) {
             setNotice(error instanceof Error ? error.message : String(error));
           }
         })();
-      }, []);
+      }, [t]);
 
       /**
        * Archive or unarchive a note (metadata-only save, authorship kept).
@@ -3406,11 +3555,43 @@ window.__ModuleLoader__.load({
             // The undo banner would resurrect a note the user just emptied away.
             window.clearTimeout(trashTimerRef.current);
             setTrash(null);
+            // Said out loud: emptying takes a snapshot first, and it holds the notes.
+            setNotice(t('trash.emptied'));
           } catch (error) {
             setNotice(error instanceof Error ? error.message : String(error));
           }
         })();
-      }, [confirmEmpty]);
+      }, [confirmEmpty, t]);
+
+      /** Open the purge dialog, saying how many snapshots it would remove. */
+      const askClearBackups = useCallback(() => {
+        setMenuOpen(false);
+        void (async () => {
+          try {
+            const info = await snapshotCountRemote();
+            setBackupPurge({ count: Math.max(0, Number(info.count) || 0) });
+          } catch (error) {
+            setNotice(error instanceof Error ? error.message : String(error));
+          }
+        })();
+      }, []);
+
+      /**
+       * Confirmed in the dialog: every snapshot goes. The dialog stays up on
+       * a failure, so the message is next to what can be tried again.
+       */
+      const confirmClearBackups = useCallback(async () => {
+        setPurging(true);
+        try {
+          const result = await clearSnapshotsRemote();
+          setBackupPurge(null);
+          setNotice(t('data.backupsCleared') + ' ' + (Number(result.removed) || 0));
+        } catch (error) {
+          setNotice(`${t('data.clearBackupsFailed')}: ${error instanceof Error ? error.message : String(error)}`);
+        } finally {
+          setPurging(false);
+        }
+      }, [t]);
 
       // The panel claims every drop except plain text aimed at a text field
       // (the browser inserts that itself). A dropped link must never be left
@@ -3885,7 +4066,7 @@ window.__ModuleLoader__.load({
         try {
           // Only the notes the Host would keep are sent; the rest stay in the file.
           const backup = staged.skipped > 0 ? { ...staged.document, notes: staged.document.notes.slice(0, MAX_IMPORT_NOTES) } : staged.document;
-          await apiJson(`${API}/import`, {
+          const result = await apiJson(`${API}/import`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ mode: 'merge', document: backup }),
@@ -3902,7 +4083,11 @@ window.__ModuleLoader__.load({
             setSaveState('saved');
           }
           revisionRef.current = snapshot.revision;
-          setNotice(t('data.imported'));
+          // The Host counts what it left out (a malformed note, or one over
+          // the text limit): a restore that dropped notes in silence would be
+          // worse than one that was refused.
+          const leftOut = Number(result.skipped) || 0;
+          setNotice(t('data.imported') + (leftOut > 0 ? ' · ' + t('data.importSkipped') + ' ' + leftOut : ''));
         } catch (error) {
           setNotice(`${t('data.importFailed')}: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
@@ -3910,9 +4095,15 @@ window.__ModuleLoader__.load({
         }
       }, [importPreview, t, updateEditor]);
 
-      /** Remove a tag from every note that carries it (409s rebase and retry). */
+      /**
+       * Remove a tag from every note that carries it (409s rebase and retry).
+       * Never the private marker: it is cleared one note at a time, by the
+       * lock button on that note, so one stray click cannot expose every
+       * private note.
+       */
       const removeTagEverywhere = useCallback((tag) => {
-        const targets = [...notes, ...archived].filter((item) => item.tags.includes(tag));
+        if (isPrivateTag(tag)) return;
+    const targets = [...notes, ...archived].filter((item) => item.tags.includes(tag));
         if (targets.length === 0) return;
         void (async () => {
           let failed = 0;
@@ -3948,7 +4139,8 @@ window.__ModuleLoader__.load({
       const renameTagEverywhere = useCallback((tag, nextName) => {
         const target = String(nextName).replace(/\s+/g, ' ').trim();
         setRenamingTag(null);
-        if (target === '' || target.toLowerCase() === tag.toLowerCase()) return;
+        // A rename would take the private marker off every note that carries it.
+        if (isPrivateTag(tag) || target === '' || target.toLowerCase() === tag.toLowerCase()) return;
         const targets = [...notes, ...archived].filter((item) => item.tags.includes(tag));
         if (targets.length === 0) return;
         void (async () => {
@@ -4069,13 +4261,14 @@ window.__ModuleLoader__.load({
         return () => window.clearTimeout(timer);
       }, [cursorIndex, ready]);
 
-      // Esc dismisses the import modal, leaves the history view, and returns
-      // from archive/todos/trash to the main notes list.
+      // Esc dismisses the import and purge dialogs, leaves the history view,
+      // and returns from archive/todos/trash to the main notes list.
       useEffect(() => {
-        if (!importPreview && !historyOpen && listView === 'notes') return undefined;
+        if (!importPreview && !backupPurge && !historyOpen && listView === 'notes') return undefined;
         const onKeyDown = (event) => {
           if (event.key !== 'Escape') return;
           if (importPreview) setImportPreview(null);
+          else if (backupPurge) setBackupPurge(null);
           else if (historyOpen) setHistoryOpen(false);
           else if (listView !== 'notes') setListView('notes');
           else if (query !== '' && document.activeElement === searchInputRef.current) {
@@ -4085,7 +4278,7 @@ window.__ModuleLoader__.load({
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-      }, [importPreview, historyOpen, listView, query]);
+      }, [backupPurge, importPreview, historyOpen, listView, query]);
 
       // ↑/↓ walk the feed, ↵ opens, Esc dismisses. Typing surfaces keep their
       // keys; the search box hands off with ↓/↑ without leaving the box.
@@ -4429,7 +4622,10 @@ window.__ModuleLoader__.load({
                 event.preventDefault();
                 commitTag();
               } else if (event.key === 'Backspace' && tagDraft === '' && editor.tags.length > 0) {
-                removeTag(editor.tags[editor.tags.length - 1]);
+                // The private marker has no chip here, so Backspace steps over
+                // it: it comes off only through the lock button, never by a
+                // keystroke meant for the last ordinary tag.
+                removeTag([...editor.tags].reverse().find((tag) => !isPrivateTag(tag)));
               }
             },
           }),
@@ -4545,7 +4741,8 @@ window.__ModuleLoader__.load({
             },
             h('button', { type: 'button', role: 'menuitem', className: 'dsh-sp__menuItem', title: t('data.exportHint'), onClick: () => { setMenuOpen(false); exportAll(); } }, t('data.exportAll')),
             h('button', { type: 'button', role: 'menuitem', className: 'dsh-sp__menuItem', disabled: importing, title: t('data.importHint'), onClick: () => { setMenuOpen(false); importInputRef.current?.click(); } }, importing ? t('data.importing') : t('data.import')),
-            h('button', { type: 'button', role: 'menuitem', className: 'dsh-sp__menuItem', title: t('data.exportMdHint'), onClick: () => { setMenuOpen(false); exportMarkdown(); } }, t('data.exportMd'))) : null)));
+            h('button', { type: 'button', role: 'menuitem', className: 'dsh-sp__menuItem', title: t('data.exportMdHint'), onClick: () => { setMenuOpen(false); exportMarkdown(); } }, t('data.exportMd')),
+            h('button', { type: 'button', role: 'menuitem', className: 'dsh-sp__menuItem', disabled: importing, title: t('data.clearBackupsHint'), onClick: () => askClearBackups() }, t('data.clearBackups'))) : null)));
         feedChildren.push(h('div', { className: 'dsh-sp__listHeader' },
           h('span', null, trashView ? t('trash.title') : todoView ? t('todos.title') : archiveView ? t('archive.title') : t('panel.listTitle')),
           h('span', null, String(trashView ? trashed.length : todoView ? openTaskCount : archiveView ? archiveFiltered.length : visibleNotes.length)),
@@ -4647,20 +4844,24 @@ window.__ModuleLoader__.load({
               title: isPrivateTag(tag) ? t('tags.privateHint') : undefined,
               onClick: () => setSelectedTag(selectedTag === tag ? '' : tag),
             }, ...(isPrivateTag(tag) ? [h(LockIcon, { key: 'lock' })] : []), tag + ' ' + count),
-            h('button', {
-              type: 'button',
-              className: 'dsh-sp__tagRenameBtn',
-              'aria-label': t('tags.rename') + ' ' + tag,
-              title: t('tags.rename'),
-              onClick: () => { setRenamingTag(tag); setRenameValue(tag); },
-            }, h(PencilIcon, { size: 11 })),
-            h('button', {
-              type: 'button',
-              className: 'dsh-sp__tagDel',
-              'aria-label': t('tags.deleteTag') + ' ' + tag,
-              title: t('tags.deleteTag') + ' ' + tag,
-              onClick: () => removeTagEverywhere(tag),
-            }, '×')]))));
+            // A private tag carries no tools: one click here would unmark
+            // every private note at once. It comes off per note, with the lock
+            // button on the note.
+            ...(isPrivateTag(tag) ? [] : [
+              h('button', {
+                type: 'button',
+                className: 'dsh-sp__tagRenameBtn',
+                'aria-label': t('tags.rename') + ' ' + tag,
+                title: t('tags.rename'),
+                onClick: () => { setRenamingTag(tag); setRenameValue(tag); },
+              }, h(PencilIcon, { size: 11 })),
+              h('button', {
+                type: 'button',
+                className: 'dsh-sp__tagDel',
+                'aria-label': t('tags.deleteTag') + ' ' + tag,
+                title: t('tags.deleteTag') + ' ' + tag,
+                onClick: () => removeTagEverywhere(tag),
+              }, '×')])]))));
         }
         feedChildren.push(h('input', {
           ref: importInputRef,
@@ -4886,6 +5087,36 @@ window.__ModuleLoader__.load({
               disabled: importing,
               onClick: () => { void confirmImport(); },
             }, importing ? t('data.importing') : t('data.importConfirm')))) : null,
+          // Asked for from the menu, never fired from there: removing every
+          // snapshot cannot be undone, so the count is stated first.
+          backupPurge ? h('div', {
+            className: 'dsh-sp__modal',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': t('data.clearBackupsTitle'),
+          },
+          h('div', { className: 'dsh-sp__modalTitle' }, t('data.clearBackupsTitle')),
+          h('div', { className: 'dsh-sp__modalRow' },
+            h('span', null, t('data.clearBackupsCount') + ' ' + backupPurge.count)),
+          h('div', { className: 'dsh-sp__modalNote' },
+            t(backupPurge.count > 0 ? 'data.clearBackupsNote' : 'data.clearBackupsNone')),
+          h('div', { className: 'dsh-sp__bar' },
+            h('span', { className: 'dsh-sp__barSpacer' }),
+            h('button', {
+              type: 'button',
+              className: 'dsh-sp__textBtn',
+              disabled: purging,
+              // The menu item that opened this is gone with the menu: land in
+              // the question, on the button that does nothing.
+              autoFocus: true,
+              onClick: () => setBackupPurge(null),
+            }, t('data.clearBackupsCancel')),
+            h('button', {
+              type: 'button',
+              className: 'dsh-sp__new',
+              disabled: purging || backupPurge.count === 0,
+              onClick: () => { void confirmClearBackups(); },
+            }, t('data.clearBackupsConfirm')))) : null,
           notice ? h('div', { className: 'dsh-sp__toast', role: 'status', title: t('panel.dismissToast'), onClick: () => setNotice('') }, notice) : null));
     }
 
