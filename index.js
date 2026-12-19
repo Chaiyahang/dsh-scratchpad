@@ -108,6 +108,9 @@ class HttpError extends Error {
   }
 }
 
+/** Cordis plugin name, matching the official tool plugins (dsh-tool-*). */
+export const name = 'scratchpad';
+
 export function apply(ctx) {
   const baseDir = resolveBaseDir(ctx);
   const filesDir = join(baseDir, 'files');
@@ -2003,6 +2006,7 @@ export function apply(ctx) {
           name: { type: 'string', description: "Optional display name shown in the panel (default: the file's base name). The real file name is always kept after it, so the origin stays visible." },
         },
       },
+      output: textOutput(),
       timeoutMs: 10000,
       execute: attachExecute,
     },
@@ -2014,6 +2018,12 @@ export function apply(ctx) {
   // ignore the fields this degrades to the previous behavior.
   for (const definition of tools) {
     if (definition.timeoutMs === undefined) definition.timeoutMs = 10000;
+    // The note store lives in the DSH home directory on this Host, and the
+    // tools never touch the session's execution host. Marking them
+    // 'independent' means a call takes no target machine, so they still run
+    // when the session is bound to another host; omitting the field would
+    // make dsh-tools reject those calls with HOST_UNSUPPORTED before policy.
+    if (definition.host === undefined) definition.host = 'independent';
     if (definition.name === 'scratchpad_list' || definition.name === 'scratchpad_search' || definition.name === 'scratchpad_read') {
       definition.isConcurrencySafe = () => true;
     }

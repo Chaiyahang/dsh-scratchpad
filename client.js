@@ -15,7 +15,7 @@ window.__ModuleLoader__.load({
     /** Locale namespace and the `main` key / sidebar id share one identifier. */
     const NS = 'scratchpad';
     /** Keep in sync with package.json; tests/version.test.mjs guards the pair. */
-    const VERSION = '0.9.0';
+    const VERSION = '0.9.1';
     const PANEL_ID = 'scratchpad';
     const PANEL_ORDER = -1;
     const STYLE_ID = '@chaiyahang/dsh-scratchpad/panel.css';
@@ -33,6 +33,20 @@ window.__ModuleLoader__.load({
     /** Feed render cap: show a slice up front, grow on demand or by cursor. */
     const INITIAL_RENDER = 80;
     const RENDER_STEP = 80;
+    /** Text-file preview reads at most this many bytes, so a log paste cannot stall the panel. */
+    const TEXT_PREVIEW_LIMIT = 200 * 1024;
+    /** Extensions previewed as plain text when the browser gave no usable MIME type. */
+    const TEXT_PREVIEW_EXTENSIONS = new Set([
+      'txt', 'text', 'md', 'markdown', 'json', 'jsonl', 'ndjson', 'csv', 'tsv', 'log',
+      'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'env', 'xml', 'html', 'htm', 'css',
+      'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'swift',
+      'c', 'h', 'cpp', 'hpp', 'cs', 'sh', 'bash', 'zsh', 'fish', 'bat', 'ps1', 'sql', 'graphql',
+    ]);
+    /** Line counts above this, or DP tables above this many cells, skip the LCS fallback. */
+    const DIFF_MAX_LINES = 2000;
+    const DIFF_MAX_CELLS = 250000;
+    /** Unchanged runs longer than this fold to two lines at each edge plus a skip row. */
+    const DIFF_CONTEXT = 2;
 
     const DICTS = {
       en: {
@@ -107,6 +121,11 @@ window.__ModuleLoader__.load({
         'history.empty': 'No earlier versions yet.',
         'history.close': 'Close',
         'history.toggle': 'Click to toggle full text',
+        'history.diff': 'Compare',
+        'history.diffHide': 'Close diff',
+        'history.diffSame': 'Same as the current text.',
+        'history.diffTruncated': 'Too long to diff line by line; restore or expand to compare.',
+        'history.diffSkip': 'unchanged lines',
         'editor.placeholder': 'Jot an idea down…',
         'editor.image': 'Image',
         'editor.file': 'File',
@@ -146,6 +165,10 @@ window.__ModuleLoader__.load({
         'group.yesterday': 'Yesterday',
         'note.open': 'Open note',
         'note.send': 'Send to conversation',
+        'note.copyText': 'Copy note text',
+        'note.copied': 'Copied note text',
+        'note.exportMd': 'Export as Markdown',
+        'note.exportedMd': 'Markdown file saved',
         'note.attachments': 'Attachments',
         'editor.send': 'Send to chat',
         'editor.preview': 'Preview',
@@ -202,6 +225,9 @@ window.__ModuleLoader__.load({
         'lightbox.download': 'Download',
         'lightbox.send': 'Send to chat',
         'lightbox.saveNote': 'Save as note',
+        'lightbox.textLoading': 'Reading file…',
+        'lightbox.textError': 'Could not read this text file.',
+        'lightbox.textTruncated': 'Showing the first 200 KB of this file.',
       },
       zh: {
         'panel.title': '便签',
@@ -275,6 +301,11 @@ window.__ModuleLoader__.load({
         'history.empty': '还没有更早的版本。',
         'history.close': '关闭',
         'history.toggle': '点击展开 / 收起全文',
+        'history.diff': '对比',
+        'history.diffHide': '收起对比',
+        'history.diffSame': '与当前内容相同。',
+        'history.diffTruncated': '内容过长，无法逐行对比；可恢复或展开全文查看。',
+        'history.diffSkip': '行未变化',
         'editor.placeholder': '随手记点什么…',
         'editor.image': '图片',
         'editor.file': '文件',
@@ -314,6 +345,10 @@ window.__ModuleLoader__.load({
         'group.yesterday': '昨天',
         'note.open': '打开便签',
         'note.send': '发送到对话',
+        'note.copyText': '复制正文',
+        'note.copied': '已复制便签正文',
+        'note.exportMd': '导出为 Markdown',
+        'note.exportedMd': '已导出 Markdown 文件',
         'note.attachments': '附件',
         'editor.send': '发到对话',
         'editor.preview': '预览',
@@ -370,6 +405,9 @@ window.__ModuleLoader__.load({
         'lightbox.download': '下载',
         'lightbox.send': '发到对话',
         'lightbox.saveNote': '存为便签',
+        'lightbox.textLoading': '正在读取文件…',
+        'lightbox.textError': '无法读取该文本文件。',
+        'lightbox.textTruncated': '仅显示文件前 200 KB。',
       },
     };
 
@@ -587,6 +625,9 @@ window.__ModuleLoader__.load({
 .dsh-sp__emptyIcon{color:var(--dsw-alias-border-l2)}
 .dsh-sp__lightbox{position:fixed;inset:0;z-index:60;background:var(--dsw-alias-bg-overlay);display:flex;align-items:center;justify-content:center;padding:44px}
 .dsh-sp__lightboxImg{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;display:block}
+.dsh-sp__lightboxTextWrap{display:flex;flex-direction:column;align-items:center;gap:8px;max-width:100%;max-height:100%;min-width:0}
+.dsh-sp__lightboxText{width:min(880px,88vw);max-height:80vh;overflow:auto;margin:0;padding:14px 16px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-word;box-sizing:border-box}
+.dsh-sp__lightboxNote{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);padding:10px 14px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1)}
 .dsh-sp__lightboxClose{position:absolute;top:14px;right:14px;width:30px;height:30px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:15px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
 .dsh-sp__todoNote{display:flex;flex-direction:column;gap:2px}
 .dsh-sp__todoRef{display:flex;align-items:center;gap:8px;width:100%;border:none;background:transparent;padding:0 0 4px;text-align:left;cursor:pointer;font-family:inherit}
@@ -600,8 +641,14 @@ window.__ModuleLoader__.load({
 .dsh-sp__historyTitle{font-size:12px;font-weight:600;line-height:1.5;color:var(--dsw-alias-label-primary)}
 .dsh-sp__historyItem{border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:6px 10px;background:var(--dsw-alias-bg-layer-2)}
 .dsh-sp__historyMeta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary)}
+.dsh-sp__historyActions{display:flex;align-items:center;gap:8px}
 .dsh-sp__historyText{margin-top:2px;font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
 .dsh-sp__historyText[data-expanded="true"]{display:block;-webkit-line-clamp:unset}
+.dsh-sp__diff{margin-top:4px;max-height:260px;overflow:auto;border:1px solid var(--dsw-alias-border-l1);border-radius:6px;background:var(--dsw-alias-bg-layer-1);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.55;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l2) transparent}
+.dsh-sp__diffRow{padding:0 8px;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
+.dsh-sp__diffRow[data-kind="add"]{background:color-mix(in srgb,#2da44e 16%,transparent);color:var(--dsw-alias-label-primary)}
+.dsh-sp__diffRow[data-kind="del"]{background:color-mix(in srgb,#cf222e 16%,transparent);color:var(--dsw-alias-label-primary)}
+.dsh-sp__diffSkip{padding:1px 8px;font-size:12px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2);border-top:1px solid var(--dsw-alias-border-l1);border-bottom:1px solid var(--dsw-alias-border-l1)}
 .dsh-sp__mdTableWrap{margin:0 0 8px;overflow-x:auto}
 .dsh-sp__mdTable{border-collapse:collapse;font-size:12px;line-height:1.55}
 .dsh-sp__mdTable th,.dsh-sp__mdTable td{border:1px solid var(--dsw-alias-border-l1);padding:4px 8px;text-align:left;vertical-align:top;word-break:break-word}
@@ -825,6 +872,18 @@ window.__ModuleLoader__.load({
       return API + '/files?' + query.toString();
     }
 
+    /** Hand a generated text file (a single note's Markdown) to the browser as a download. */
+    function downloadTextFile(text, fileName) {
+      const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+    }
+
     // ---------------------------------------------------------------------
     // Handoff to the conversation composer
     // ---------------------------------------------------------------------
@@ -897,9 +956,18 @@ window.__ModuleLoader__.load({
         }
       }
       if (files.length === 0) return { attached: [], failed };
+      // Mirrors the official composer drop handler (dsh-client-ui-conversation
+      // apply.ts): the Host stages uploads for ordinary Sessions only, while a
+      // subagent continuation's images travel inline. `createDrafts`'s third
+      // parameter is that boolean; omitting it leaves it undefined (falsy) and
+      // sends ordinary-session images down the inline path.
+      let uploadImages = false;
+      try {
+        uploadImages = sessions?.binding?.(sessionId)?.session?.getSnapshot?.()?.subagent === null;
+      } catch {}
       let drafts;
       try {
-        drafts = conversation.createDrafts(sessionId, files);
+        drafts = conversation.createDrafts(sessionId, files, uploadImages);
       } catch {
         return { attached: [], failed: [...attachments] };
       }
@@ -1995,6 +2063,108 @@ window.__ModuleLoader__.load({
       return name.slice(dot + 1).toUpperCase().slice(0, 4);
     }
 
+    /** Text-like attachments the preview can show read-only (MIME type or file extension). */
+    function isTextAttachment(attachment) {
+      if (!attachment || attachment.kind === 'image') return false;
+      const type = String(attachment.type || '').toLowerCase();
+      if (type === 'application/pdf') return false;
+      if (type.startsWith('text/')) return true;
+      if (/^application\/(?:json|xml|x-yaml|yaml|javascript|x-javascript|x-sh|toml|sql|graphql)(?:[;+]|$)/.test(type)) return true;
+      if (/\+json$|\+xml$/.test(type)) return true;
+      const name = String(attachment.name || '');
+      const dot = name.lastIndexOf('.');
+      if (dot < 0 || dot === name.length - 1) return false;
+      return TEXT_PREVIEW_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
+    }
+
+    /** A filesystem-safe `.md` file name taken from the note's first non-empty line. */
+    function noteMarkdownFileName(note) {
+      const first = String(note?.text || '').split('\n')
+        .map((line) => line.replace(/^[\s>#]+/, '').replace(/^(?:[-*+]|\d+[.)])\s+/, '').trim())
+        .find((line) => line !== '') || '';
+      const base = first.slice(0, 40).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim() || 'note';
+      return base + '.md';
+    }
+
+    /**
+     * Line diff of an earlier version against the current text. Common head
+     * and tail are stripped before the LCS, so a one-line edit in a long note
+     * stays cheap; oversized inputs fall back to "removed block + added block"
+     * instead of allocating the whole table. Unchanged runs fold to context.
+     */
+    function diffLines(older, newer) {
+      const a = String(older ?? '').replace(/\r\n?/g, '\n').split('\n');
+      const b = String(newer ?? '').replace(/\r\n?/g, '\n').split('\n');
+      if (a.length > DIFF_MAX_LINES || b.length > DIFF_MAX_LINES) return { rows: null, truncated: true };
+      let head = 0;
+      while (head < a.length && head < b.length && a[head] === b[head]) head += 1;
+      let tail = 0;
+      while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail += 1;
+      const midA = a.slice(head, a.length - tail);
+      const midB = b.slice(head, b.length - tail);
+      const raw = [];
+      for (let i = 0; i < head; i += 1) raw.push({ kind: 'same', text: a[i] });
+      if (midA.length === 0) {
+        for (const line of midB) raw.push({ kind: 'add', text: line });
+      } else if (midB.length === 0) {
+        for (const line of midA) raw.push({ kind: 'del', text: line });
+      } else if (midA.length * midB.length > DIFF_MAX_CELLS) {
+        for (const line of midA) raw.push({ kind: 'del', text: line });
+        for (const line of midB) raw.push({ kind: 'add', text: line });
+      } else {
+        const n = midA.length;
+        const m = midB.length;
+        const width = m + 1;
+        const table = new Uint32Array((n + 1) * width);
+        for (let i = n - 1; i >= 0; i -= 1) {
+          for (let j = m - 1; j >= 0; j -= 1) {
+            table[i * width + j] = midA[i] === midB[j]
+              ? table[(i + 1) * width + j + 1] + 1
+              : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+          }
+        }
+        let i = 0;
+        let j = 0;
+        while (i < n && j < m) {
+          if (midA[i] === midB[j]) {
+            raw.push({ kind: 'same', text: midA[i] });
+            i += 1;
+            j += 1;
+          } else if (table[(i + 1) * width + j] >= table[i * width + j + 1]) {
+            raw.push({ kind: 'del', text: midA[i] });
+            i += 1;
+          } else {
+            raw.push({ kind: 'add', text: midB[j] });
+            j += 1;
+          }
+        }
+        while (i < n) raw.push({ kind: 'del', text: midA[i++] });
+        while (j < m) raw.push({ kind: 'add', text: midB[j++] });
+      }
+      for (let k = 0; k < tail; k += 1) raw.push({ kind: 'same', text: a[a.length - tail + k] });
+      // Fold long unchanged runs so the rows a user reads are the changes.
+      const rows = [];
+      for (let index = 0; index < raw.length;) {
+        if (raw[index].kind !== 'same') {
+          rows.push(raw[index]);
+          index += 1;
+          continue;
+        }
+        let end = index;
+        while (end < raw.length && raw[end].kind === 'same') end += 1;
+        const count = end - index;
+        if (count > DIFF_CONTEXT * 2 + 1) {
+          for (let k = 0; k < DIFF_CONTEXT; k += 1) rows.push(raw[index + k]);
+          rows.push({ kind: 'skip', count: count - DIFF_CONTEXT * 2 });
+          for (let k = DIFF_CONTEXT; k > 0; k -= 1) rows.push(raw[end - k]);
+        } else {
+          for (let k = index; k < end; k += 1) rows.push(raw[k]);
+        }
+        index = end;
+      }
+      return { rows, truncated: false };
+    }
+
     function formatSize(bytes) {
       if (!bytes) return '';
       if (bytes < 1024) return `${bytes} B`;
@@ -2110,6 +2280,17 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M12 3.5v11' }),
         h('path', { d: 'm7 10.5 5 5 5-5' }),
         h('path', { d: 'M4.5 20.5h15' }));
+    }
+
+    function CopyIcon() {
+      return h(LineIcon, { size: 13 },
+        h('rect', { x: 8.5, y: 8.5, width: 11, height: 11, rx: 2 }),
+        h('path', { d: 'M5.5 15.5h-1a1.5 1.5 0 0 1-1.5-1.5V4.5A1.5 1.5 0 0 1 4.5 3H14a1.5 1.5 0 0 1 1.5 1.5V5.5' }));
+    }
+
+    function MarkdownIcon() {
+      return h(LineIcon, { size: 13 },
+        h('path', { d: 'M5 18V6l7 7 7-7v12' }));
     }
 
     function KebabIcon({ size = 14 }) {
@@ -2299,7 +2480,7 @@ window.__ModuleLoader__.load({
 
     function NoteThumb({ attachment, onOpen }) {
       const title = attachment.kind === 'image' ? attachment.name : `${attachment.name} (${formatSize(attachment.size)})`;
-      const previewable = typeof onOpen === 'function' && (attachment.kind === 'image' || attachment.type === 'application/pdf');
+      const previewable = typeof onOpen === 'function' && (attachment.kind === 'image' || attachment.type === 'application/pdf' || isTextAttachment(attachment));
       if (previewable) {
         return h('button', {
           type: 'button',
@@ -2319,6 +2500,41 @@ window.__ModuleLoader__.load({
           h('img', { className: 'dsh-sp__thumbImg', src: attachmentUrl(attachment.id, false, 'thumb'), alt: '', loading: 'lazy', decoding: 'async' }));
       }
       return h('span', { className: 'dsh-sp__thumb', title }, extensionOf(attachment.name));
+    }
+
+    /**
+     * Read-only preview for a text-like attachment: fetch the file, show at
+     * most the first 200 KB as plain text (React escapes it; nothing is
+     * interpreted as HTML), and say so when the file was cut.
+     */
+    function TextPreview({ attachment, t }) {
+      const [state, setState] = useState({ status: 'loading', text: '', truncated: false });
+      useEffect(() => {
+        let live = true;
+        setState({ status: 'loading', text: '', truncated: false });
+        void (async () => {
+          try {
+            const response = await fetch(`${API}/files?id=${encodeURIComponent(attachment.id)}`, { cache: 'no-store' });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const blob = await response.blob();
+            const truncated = blob.size > TEXT_PREVIEW_LIMIT;
+            const text = await (truncated ? blob.slice(0, TEXT_PREVIEW_LIMIT) : blob).text();
+            if (live) setState({ status: 'ready', text, truncated });
+          } catch {
+            if (live) setState({ status: 'error', text: '', truncated: false });
+          }
+        })();
+        return () => { live = false; };
+      }, [attachment.id]);
+      if (state.status === 'loading') {
+        return h('div', { className: 'dsh-sp__lightboxNote', role: 'status', onClick: (event) => event.stopPropagation() }, t('lightbox.textLoading'));
+      }
+      if (state.status === 'error') {
+        return h('div', { className: 'dsh-sp__lightboxNote', role: 'alert', onClick: (event) => event.stopPropagation() }, t('lightbox.textError'));
+      }
+      return h('div', { className: 'dsh-sp__lightboxTextWrap', onClick: (event) => event.stopPropagation() },
+        h('pre', { className: 'dsh-sp__lightboxText' }, state.text),
+        state.truncated ? h('div', { className: 'dsh-sp__lightboxNote' }, t('lightbox.textTruncated')) : null);
     }
 
     function Lightbox({ attachment, attachments, onNavigate, onClose, t, onSend, onSaveNote }) {
@@ -2354,6 +2570,8 @@ window.__ModuleLoader__.load({
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [list, attachment, onNavigate]);
       const isPdf = attachment.type === 'application/pdf';
+      const isImage = attachment.kind === 'image';
+      const isText = !isPdf && !isImage && isTextAttachment(attachment);
       return h('div', {
         className: 'dsh-sp__lightbox',
         role: 'dialog',
@@ -2368,12 +2586,14 @@ window.__ModuleLoader__.load({
           title: attachment.name,
           onClick: (event) => event.stopPropagation(),
         })
-        : h('img', {
-          className: 'dsh-sp__lightboxImg',
-          src: attachmentUrl(attachment.id),
-          alt: attachment.name,
-          onClick: (event) => event.stopPropagation(),
-        }),
+        : isImage
+          ? h('img', {
+            className: 'dsh-sp__lightboxImg',
+            src: attachmentUrl(attachment.id),
+            alt: attachment.name,
+            onClick: (event) => event.stopPropagation(),
+          })
+          : h(TextPreview, { key: attachment.id, attachment, t }),
       h('div', { className: 'dsh-sp__lightboxBar', onClick: (event) => event.stopPropagation() },
         list.length > 1 ? h('button', {
           type: 'button',
@@ -2402,7 +2622,7 @@ window.__ModuleLoader__.load({
           title: t('lightbox.saveNote'),
           onClick: () => onSaveNote(attachment),
         }, t('lightbox.saveNote')),
-        isPdf ? h('a', {
+        isPdf || isText ? h('a', {
           className: 'dsh-sp__textBtn',
           href: attachmentUrl(attachment.id, true),
           download: attachment.name,
@@ -2481,7 +2701,7 @@ window.__ModuleLoader__.load({
     // Note card
     // ---------------------------------------------------------------------
 
-    function NoteCard({ note, active, cursor, confirming, terms, t, selectMode, selected, onToggleSelect, onOpen, onOpenAttachment, onExport, onArchive, onTogglePin, onRequestDelete, onSend }) {
+    function NoteCard({ note, active, cursor, confirming, terms, t, selectMode, selected, onToggleSelect, onOpen, onOpenAttachment, onCopyText, onExportMd, onExport, onArchive, onTogglePin, onRequestDelete, onSend }) {
       const previewLines = toPlainExcerpt(previewText(note.text)).trim().split('\n');
       const firstLine = previewLines[0] ?? '';
       const bodyText = previewLines.slice(1).join('\n');
@@ -2509,6 +2729,20 @@ window.__ModuleLoader__.load({
               title: t('archive.title'),
               onClick: () => onArchive(note),
             }, h(UnarchiveIcon, null)),
+            h('button', {
+              type: 'button',
+              className: 'dsh-sp__noteBtn',
+              'aria-label': t('note.copyText'),
+              title: t('note.copyText'),
+              onClick: () => onCopyText(note),
+            }, h(CopyIcon, null)),
+            h('button', {
+              type: 'button',
+              className: 'dsh-sp__noteBtn',
+              'aria-label': t('note.exportMd'),
+              title: t('note.exportMd'),
+              onClick: () => onExportMd(note),
+            }, h(MarkdownIcon, null)),
             h('button', {
               type: 'button',
               className: 'dsh-sp__noteBtn',
@@ -2715,6 +2949,8 @@ window.__ModuleLoader__.load({
       const [historyItems, setHistoryItems] = useState(null);
       /** Expanded history entry key (updatedAt-index) for the full-text view. */
       const [expandedHistory, setExpandedHistory] = useState(null);
+      /** History entry key (updatedAt-index) whose diff against the editor is open. */
+      const [diffHistory, setDiffHistory] = useState(null);
       /** Keyboard cursor into the notes feed; -1 = none. */
       const [cursorIndex, setCursorIndex] = useState(-1);
       /** Feed render cap: grows on 显示更多 or when the cursor walks past it. */
@@ -3668,6 +3904,7 @@ window.__ModuleLoader__.load({
         setHistoryOpen(true);
         setHistoryItems(null);
         setExpandedHistory(null);
+        setDiffHistory(null);
         try {
           const body = await apiJson(API + '/notes/history?id=' + encodeURIComponent(id));
           setHistoryItems(Array.isArray(body.history) ? body.history : []);
@@ -3844,6 +4081,20 @@ window.__ModuleLoader__.load({
             setSelectedIds(new Set());
           }
         })();
+      }, [t]);
+
+      /** Copy one note's Markdown text to the clipboard. */
+      const copyNoteText = useCallback((note) => {
+        if (!note || typeof note.text !== 'string') return;
+        copyText(note.text);
+        setNotice(t('note.copied'));
+      }, [t]);
+
+      /** Download one note as a standalone .md file (client-side; no Host round trip). */
+      const exportNoteMarkdown = useCallback((note) => {
+        if (!note || typeof note.text !== 'string') return;
+        downloadTextFile(note.text, noteMarkdownFileName(note));
+        setNotice(t('note.exportedMd'));
       }, [t]);
 
       /** Text exit-ramp: every live note as one downloadable Markdown file. */
@@ -4506,6 +4757,13 @@ window.__ModuleLoader__.load({
           onClick: () => { void startDraft(); },
         }, t('editor.jot'), h('span', { className: 'dsh-sp__jotKbd' }, isMacPlatform() ? '⌘↵' : 'Ctrl+↵')));
 
+      const historyDiff = useMemo(() => {
+        if (diffHistory === null || !Array.isArray(historyItems)) return null;
+        const entry = historyItems.find((item, index) => (item.updatedAt + '-' + index) === diffHistory);
+        if (!entry || typeof entry.text !== 'string') return null;
+        return diffLines(entry.text, editor.text);
+      }, [diffHistory, historyItems, editor.text]);
+
       const historyBody = h('div', { className: 'dsh-sp__history' },
         h('div', { className: 'dsh-sp__bar dsh-sp__historyBar' },
           h('span', { className: 'dsh-sp__historyTitle' }, t('history.title')),
@@ -4526,20 +4784,38 @@ window.__ModuleLoader__.load({
                 // A collapsed row is clamped to four lines, so only the head
                 // is worth building; the expanded row shows the whole text.
                 const text = toPlainExcerpt(expandedHistory === key ? entry.text : previewText(entry.text)).trim();
+                const diffOpen = diffHistory === key;
                 return h('div', { key, className: 'dsh-sp__historyItem' },
                   h('div', { className: 'dsh-sp__historyMeta' },
                     h('time', { dateTime: new Date(entry.updatedAt).toISOString() }, formatTime(entry.updatedAt)),
-                    h('button', {
-                      type: 'button',
-                      className: 'dsh-sp__textBtn',
-                      onClick: () => restoreHistoryVersion(entry),
-                    }, t('history.restore'))),
-                  h('div', {
-                    className: 'dsh-sp__historyText',
-                    'data-expanded': expandedHistory === key ? 'true' : 'false',
-                    title: t('history.toggle'),
-                    onClick: () => setExpandedHistory(expandedHistory === key ? null : key),
-                  }, text || t('note.untitled')));
+                    h('div', { className: 'dsh-sp__historyActions' },
+                      h('button', {
+                        type: 'button',
+                        className: 'dsh-sp__textBtn',
+                        'aria-expanded': diffOpen ? 'true' : 'false',
+                        onClick: () => setDiffHistory(diffOpen ? null : key),
+                      }, diffOpen ? t('history.diffHide') : t('history.diff')),
+                      h('button', {
+                        type: 'button',
+                        className: 'dsh-sp__textBtn',
+                        onClick: () => restoreHistoryVersion(entry),
+                      }, t('history.restore')))),
+                  diffOpen && historyDiff
+                    ? h('div', { className: 'dsh-sp__diff' },
+                      historyDiff.truncated
+                        ? h('div', { className: 'dsh-sp__diffSkip' }, t('history.diffTruncated'))
+                        : historyDiff.rows.some((row) => row.kind !== 'same')
+                          ? historyDiff.rows.map((row, rowIndex) => (row.kind === 'skip'
+                            ? h('div', { key: rowIndex, className: 'dsh-sp__diffSkip' }, '⋯ ' + row.count + ' ' + t('history.diffSkip'))
+                            : h('div', { key: rowIndex, className: 'dsh-sp__diffRow', 'data-kind': row.kind },
+                              (row.kind === 'add' ? '+ ' : row.kind === 'del' ? '− ' : '  ') + row.text)))
+                          : h('div', { className: 'dsh-sp__diffSkip' }, t('history.diffSame')))
+                    : h('div', {
+                      className: 'dsh-sp__historyText',
+                      'data-expanded': expandedHistory === key ? 'true' : 'false',
+                      title: t('history.toggle'),
+                      onClick: () => setExpandedHistory(expandedHistory === key ? null : key),
+                    }, text || t('note.untitled')));
               })));
 
       const editorBody = historyOpen && editor.id ? historyBody : previewMode
@@ -4991,6 +5267,8 @@ window.__ModuleLoader__.load({
                 onToggleSelect: toggleSelect,
                 onOpen: (target) => { void openNote(target); },
                 onOpenAttachment: openPreview,
+                onCopyText: copyNoteText,
+                onExportMd: exportNoteMarkdown,
                 onExport: (target) => runExport([target.id]),
                 onArchive: toggleArchive,
                 onTogglePin: togglePin,

@@ -22,4 +22,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: node --check index.js
       - run: node --check client.js
+      # Real ToolsService contract check (tests/real-tools-contract.test.mjs).
+      # Not a runtime dependency: installed here only, then discarded with the runner.
+      - run: npm install --no-save --no-package-lock --no-audit --no-fund @deepseek-ai/dsh-tools@next
       - run: npm test

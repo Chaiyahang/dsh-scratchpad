@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.9.1 — 2026-12-19
+
+依据 2026-12-19 对 DSH 0.3.0-rc.4 的复审：修复插件对最新运行时的契约问题，并补上几个轻量功能。
+
+### Added
+
+- **文本附件只读预览**：Lightbox 此前只认图片和 PDF，`.md` / `.txt` / `.json` / `.csv` / 代码等附件点了没反应。现在以纯文本只读预览（`<pre>` 文本节点，不解析 HTML），最多读取前 200 KB 并在截断时提示，同时提供下载入口。识别依据为 MIME（`text/*`、JSON/XML/YAML 等）或扩展名白名单
+- **单条便签复制正文 / 导出 .md**：卡片工具行新增两个按钮——复制正文到剪贴板、以首行命名下载独立 `.md` 文件（客户端 Blob，不经 Host）。此前卡片上的下载图标导出的是整库 JSON 备份
+- **历史版本对比当前**：历史面板每条版本新增「对比」，把该版本与当前编辑内容逐行比较（客户端 LCS，先裁公共首尾；超过 2000 行或 DP 超过 25 万格时安全降级，连续未变化行折叠为上下文 + `⋯ N 行未变化`）
+- **CI 真契约测试**：`tests/real-tools-contract.test.mjs` 在安装了 `@deepseek-ai/dsh-tools` 时用真实 `ToolsService` 注册 9 个工具（未安装时打印 skip 并退出 0，不影响本地 `npm test`）；`.github/workflows/test.yml` 在 `npm test` 前临时安装 `@deepseek-ai/dsh-tools@next`
+
+### Fixed（官方契约）
+
+- **`scratchpad_attach` 在 DSH 0.3.0-rc.4 上注册失败**：0.3 的 `dsh-tools` 在 `register()` 里要求每个工具声明 `output`（缺 `render` 时抛 `TypeError: tool "scratchpad_attach" must declare output { schema, render, presentationMeta? }`）。9 个工具里只有它漏写了 `output: textOutput()`，注册异常又被外层 catch 收成一条 warn，结果是该工具在真实 Host 上从未注册成功（实测：把插件捕获的 9 个定义逐个交给真实的 `ToolsService.register()`，8 个通过、`scratchpad_attach` 抛上述 TypeError）。现在补齐声明，并新增 `tests/tool-contract.test.mjs` 作为回归：每个工具都必须有 `output`（含 `schema` 与可调用的 `render`）、正的有限 `timeoutMs`，且注册过程不产生「could not register」告警
+
+### Changed（兼容声明）
+
+- **`engines.dsh` 从 `dsh.engines` 移到 `package.json` 顶层**：官方兼容性检查（`evaluatePluginCompatibility`）只读顶层 `engines.dsh`（没有再读 `@deepseek-ai/dsh*` peer），写在 `dsh.engines` 下会被忽略，这条兼容门槛等于没生效。现为 `"engines": { "dsh": ">=0.2.1-rc.2" }`——不加版本上界：官方比较带 `includePrerelease`，下限写法即可匹配后续版本，不必每发一个 DSH 版本就改号
+- **9 个工具声明 `host: 'independent'`**：0.3.0-rc.4 的 `dsh-tools` 约定省略 `host` 表示仅本地 host，调用指向其他执行主机时在策略前报 `HOST_UNSUPPORTED`；便签工具读写 DSH 家目录、不依赖会话绑定的执行主机，声明 `independent` 后在任意 host 选择下都能运行
+- **插件导出 `name = 'scratchpad'`**：与官方 `dsh-tool-*` 插件一致，便于诊断与热重载识别
+- **发送图片到对话传入官方 `createDrafts` 第三参**：官方 composer 调用为 `createDrafts(sessionId, uploads, ordinary)`，第三参决定图片走 Host 上传（普通会话）还是内联草稿（子会话续轮）；插件此前只传 2 参，普通会话的图片便签会落到内联路径。现按官方表达式 `sessions.binding(sessionId)?.session.getSnapshot().subagent === null` 计算并传入
+
 ## 0.9.0 — 2026-12-13
 
 依据 2026-12-13 的复审：没有高危问题，以下是数据丢失、卡死、删除不干净一类的缺陷，以及随之补上的「清除所有备份」入口。

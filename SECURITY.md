@@ -27,7 +27,9 @@ Rendered note text never becomes HTML: notes go through React children only, lin
 `http(s)`, and attachment responses carry `X-Content-Type-Options: nosniff`. Only bitmap images and
 PDFs are ever served inline (PDFs, because the browser's own viewer needs a plugin context); every
 other type is served as `application/octet-stream` with `Content-Disposition: attachment` and a
-sandbox CSP, so an uploaded or imported file cannot execute script in the app origin. JSON exports
+sandbox CSP, so an uploaded or imported file cannot execute script in the app origin. The panel's
+text-attachment preview fetches those bytes and renders them as React text children inside `<pre>`,
+never as HTML. JSON exports
 are built in memory under a size budget so an oversized export is refused, not attempted.
 
 `scratchpad_attach` refuses credential and key material (`.ssh`, `.aws`, `.gnupg`, `.env`, `*.pem`,
