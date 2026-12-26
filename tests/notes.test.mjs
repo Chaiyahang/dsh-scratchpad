@@ -142,7 +142,10 @@ try {
   assert((await readdir(join(harness.dir, 'scratchpad', 'files'))).length === 1, 'a soft-deleted note keeps its attachment files for the grace period');
 
   result = await harness.request('POST', '/api/scratchpad/import', { json: { document: full.body } });
-  assert(result.status === 200 && result.body.imported === full.body.notes.length, 'imports a full backup');
+  assert(result.status === 200 && result.body.imported === 0 && result.body.skippedTrashed === full.body.notes.length,
+    'a merge import keeps trashed notes deleted instead of resurrecting them');
+  result = await harness.request('POST', '/api/scratchpad/import', { json: { mode: 'replace', document: full.body } });
+  assert(result.status === 200 && result.body.imported === full.body.notes.length, 'a replace import restores the whole backup');
   state = await harness.request('GET', '/api/scratchpad/notes');
   assert(state.body.notes.length === full.body.notes.length, 'import restores every note');
   const restoredAttachment = state.body.notes.find((item) => item.id === 'note-a').attachments[0];

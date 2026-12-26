@@ -53,6 +53,13 @@ const MAX_IMPORT_NOTES = 5000;
 const MAX_IMPORT_ATTACHMENTS = 5000;
 /** How often the orphan attachment sweep runs. */
 const GC_INTERVAL_MS = 60 * 60 * 1000;
+/**
+ * Hot reload can overlap two plugin generations briefly: the official fetch
+ * route registry refuses a path while the previous generation's disposer is
+ * still pending. Space out a few retries through the public registry instead
+ * of reading the registry's private map or polling forever.
+ */
+const ROUTE_RETRY_DELAYS_MS = [50, 150, 400, 1000, 2000];
 const MAX_TAGS = 12;
 const MAX_TAG_LENGTH = 32;
 /** Types a browser renders without executing anything; every other served file downloads. */
@@ -151,10 +158,33 @@ export function apply(ctx) {
   // Store
   // -------------------------------------------------------------------
 
-  function enqueue(task) {
-    const run = queue.then(task, task);
+  function enqueue(task, signal) {
+    throwIfAborted(signal);
+    // Once the task starts it owns its own abort checks (see withNotesLock):
+    // racing its promise here could report "aborted" after a mutation landed.
+    let started = false;
+    const guarded = () => {
+      started = true;
+      throwIfAborted(signal);
+      return task();
+    };
+    const run = queue.then(guarded, guarded);
     queue = run.catch(() => {});
-    return run;
+    if (!signal) return run;
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        if (!started) reject(abortReason(signal));
+      };
+      if (signal.aborted) {
+        reject(abortReason(signal));
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+      run.then(
+        (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+        (error) => { signal.removeEventListener('abort', onAbort); reject(error); },
+      );
+    });
   }
 
   /**
@@ -297,8 +327,36 @@ export function apply(ctx) {
     } catch {}
   }
 
-  function delay(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+  function abortReason(signal) {
+    if (signal?.reason instanceof Error) return signal.reason;
+    const error = new Error('The operation was aborted');
+    error.name = 'AbortError';
+    return error;
+  }
+
+  /** Throw the signal's abort reason when the request has already gone away. */
+  function throwIfAborted(signal) {
+    if (signal?.aborted) throw abortReason(signal);
+  }
+
+  function isAbortError(error, signal) {
+    return signal?.aborted === true || error?.name === 'AbortError' || error?.code === 'ABORT_ERR';
+  }
+
+  function delay(ms, signal) {
+    if (!signal) return new Promise((resolve) => setTimeout(resolve, ms));
+    if (signal.aborted) return Promise.reject(abortReason(signal));
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(abortReason(signal));
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
   }
 
   /**
@@ -347,12 +405,13 @@ export function apply(ctx) {
    * carries this process's token: a slow holder whose stale lock was broken
    * and retaken finishes without removing the new owner's lock.
    */
-  async function withNotesLock(task) {
+  async function withNotesLock(task, signal) {
     // First run: the data directory may not exist yet, and the lock lives in it.
     await mkdir(baseDir, { recursive: true, mode: DIR_MODE }).catch(() => {});
     let handle = null;
     const deadline = Date.now() + NOTES_LOCK_TIMEOUT_MS;
     for (;;) {
+      throwIfAborted(signal);
       try {
         handle = await open(lockFile, 'wx', FILE_MODE);
         break;
@@ -363,7 +422,7 @@ export function apply(ctx) {
           return task(false);
         }
         await breakStaleLock();
-        await delay(25);
+        await delay(25, signal);
       }
     }
     try {
@@ -396,9 +455,14 @@ export function apply(ctx) {
    * Run one mutation against the live state, bump the revision, persist.
    * Returning `false` from the operation declines the change: no bump, no write.
    */
-  function mutate(operation) {
+  function mutate(operation, signal) {
     return enqueue(async () => {
+      throwIfAborted(signal);
       return withNotesLock(async () => {
+        // Abort is honoured while queued and while waiting for the lock; once
+        // the lock is held the mutation runs to completion, so state and disk
+        // never diverge halfway through an operation.
+        throwIfAborted(signal);
         const state = await load();
         const result = await operation(state);
         if (result !== false) {
@@ -406,8 +470,8 @@ export function apply(ctx) {
           await writeState();
         }
         return result;
-      });
-    });
+      }, signal);
+    }, signal);
   }
 
   /** Read-only pass over the live state; loads it if this is the first call. */
@@ -565,6 +629,10 @@ export function apply(ctx) {
       try {
         return await handler(request);
       } catch (error) {
+        if (isAbortError(error, request.signal)) {
+          // The caller is gone; this answer is only for tests and logs.
+          return json({ ok: false, error: { code: 'scratchpad-aborted', message: 'request aborted' } }, 499);
+        }
         if (error instanceof HttpError) {
           return json({ ok: false, error: { code: 'scratchpad-error', message: error.message } }, error.status);
         }
@@ -676,7 +744,7 @@ export function apply(ctx) {
       note.source = state.notes[index].text === note.text ? (state.notes[index].source || null) : null;
       state.notes[index] = note;
       revision = state.revision + 1;
-    });
+    }, request.signal);
     if (stored !== null) {
       return json({
         ok: false,
@@ -696,7 +764,7 @@ export function apply(ctx) {
     const body = await readBody(request);
     if (body?.emptyTrash === true) {
       // Empty the trash: hard-delete every soft-deleted note and its files now.
-      await forceSnapshot('pre-empty-trash');
+      await forceSnapshot('pre-empty-trash', request.signal);
       const removedIds = [];
       const attachments = await mutate(async (state) => {
         const removed = [];
@@ -711,7 +779,7 @@ export function apply(ctx) {
         // Inside the lock, like every history write.
         await dropHistory(removedIds);
         return removed.flatMap((note) => note.attachments);
-      });
+      }, request.signal);
       await removeFiles(await unreferencedFiles(attachments));
       return json({ ok: true });
     }
@@ -735,7 +803,7 @@ export function apply(ctx) {
         removedIds.push(removed.id);
         await dropHistory(removedIds);
         return removed.attachments;
-      });
+      }, request.signal);
       await removeFiles(await unreferencedFiles(attachments));
       return json({ ok: true });
     }
@@ -745,7 +813,7 @@ export function apply(ctx) {
       // Soft delete: the note and the files behind its attachments stay on
       // disk for the retention window so a delete can be undone.
       state.notes[index] = { ...state.notes[index], deletedAt: Date.now() };
-    });
+    }, request.signal);
     return json({ ok: true });
   }
 
@@ -783,9 +851,10 @@ export function apply(ctx) {
     const declared = Number(request.headers.get('content-length') || 0);
     if (Number.isFinite(declared) && declared > MAX_ATTACHMENT_BYTES) throw new HttpError(413, 'attachment exceeds 25 MB');
     const bytes = Buffer.from(await request.arrayBuffer());
+    throwIfAborted(request.signal);
     if (bytes.byteLength === 0) throw badRequest('empty file');
     if (bytes.byteLength > MAX_ATTACHMENT_BYTES) throw new HttpError(413, 'attachment exceeds 25 MB');
-    const attachment = await saveAttachment(bytes, name, type);
+    const attachment = await saveAttachment(bytes, name, type, request.signal);
     return json({ ok: true, attachment });
   }
 
@@ -814,7 +883,7 @@ export function apply(ctx) {
             ctx.logger?.warn?.('scratchpad: could not prune pending uploads:', error instanceof Error ? error.message : String(error));
           }
         }
-      }));
+      }, request.signal), request.signal);
     }
     return json({ ok: true });
   }
@@ -839,11 +908,13 @@ export function apply(ctx) {
       if (!attachment || attachment.kind !== 'image' || attachment.thumbName === thumbName) return false;
       attachment.thumbName = thumbName;
       return true;
-    });
+    }, request.signal);
     return json({ ok: true, applied: applied === true });
   }
 
   async function handleExport(request, idFilter = null) {
+    const signal = request.signal;
+    throwIfAborted(signal);
     const url = new URL(request.url);
     const withAttachments = url.searchParams.get('attachments') !== '0';
     // Optional ids filter (query fallback): the panel's bulk-selection exports
@@ -862,6 +933,7 @@ export function apply(ctx) {
     if (withAttachments) {
       let payloadBytes = 0;
       for (const note of state.notes) {
+        throwIfAborted(signal);
         if (note.deletedAt) continue;
         if (effectiveFilter !== null && !effectiveFilter.has(note.id)) continue;
         for (const attachment of note.attachments) payloadBytes += attachment.size;
@@ -872,10 +944,12 @@ export function apply(ctx) {
     }
     const notes = [];
     for (const note of state.notes) {
+      throwIfAborted(signal);
       if (note.deletedAt) continue;
       if (effectiveFilter !== null && !effectiveFilter.has(note.id)) continue;
       const attachments = [];
       for (const attachment of note.attachments) {
+        throwIfAborted(signal);
         const entry = {
           id: attachment.id,
           name: attachment.name,
@@ -900,6 +974,9 @@ export function apply(ctx) {
         pinned: note.pinned,
         createdAt: note.createdAt,
         updatedAt: note.updatedAt,
+        // Kept so a backup carries whether the note sat in the archive; older
+        // exports without the field still import as live notes.
+        archivedAt: note.archivedAt || 0,
         attachments,
       });
     }
@@ -933,6 +1010,8 @@ export function apply(ctx) {
 
   /** Text exit-ramp: every live note as one Markdown file (no attachments). */
   async function handleExportMarkdown(request) {
+    const signal = request.signal;
+    throwIfAborted(signal);
     const body = await readBody(request);
     const ids = Array.isArray(body?.ids)
       ? body.ids.filter((id) => typeof id === 'string' && /^[A-Za-z0-9-]{1,80}$/.test(id))
@@ -952,6 +1031,7 @@ export function apply(ctx) {
       .sort((left, right) => left.archivedAt - right.archivedAt);
     const parts = [`# ${labels.title}`, '', '> ' + new Date().toISOString().slice(0, 19).replace('T', ' ') + ' · ' + (live.length + archived.length) + ' notes', ''];
     const renderNote = (note) => {
+      throwIfAborted(signal);
       const when = note.archivedAt || note.updatedAt;
       const d = new Date(when);
       const pad = (value) => String(value).padStart(2, '0');
@@ -977,14 +1057,25 @@ export function apply(ctx) {
   }
 
   /**
-   * Merge a backup back in: same-id notes are replaced, new ids are appended.
+   * Bring a backup back in. Two modes:
+   * - `merge` (default): new ids are appended; same-id live or archived notes
+   *   are replaced, but a same-id note currently in the trash is left there —
+   *   importing an old backup must not resurrect what the user deleted after
+   *   it was made.
+   * - `replace`: the store becomes the backup — notes missing from the backup
+   *   (trash included) are removed, same-id notes are replaced as in merge.
+   *
    * Attachment ids are re-minted so a repeated import never collides with the
-   * files it created last time; replaced notes' old files are removed.
+   * files it created last time; replaced notes' old files are removed. A
+   * text-only backup keeps the live attachments of the same-id note it
+   * replaces. `archivedAt` from the backup is respected.
    *
    * A backup is outside input, so it meets the caps where it enters: a note
    * past the text limit is left out and counted, never stored whole.
    */
   async function handleImport(request) {
+    const signal = request.signal;
+    throwIfAborted(signal);
     const declared = Number(request.headers.get('content-length') || 0);
     if (Number.isFinite(declared) && declared > IMPORT_MAX_BYTES) throw new HttpError(413, 'import is larger than 100 MB');
     const body = await readBody(request);
@@ -992,19 +1083,23 @@ export function apply(ctx) {
     if (document === null || typeof document !== 'object' || document.format !== EXPORT_FORMAT) {
       throw badRequest('not a scratchpad export');
     }
+    const mode = body?.mode === 'replace' ? 'replace' : 'merge';
     const rawNotes = Array.isArray(document.notes) ? document.notes.slice(0, MAX_IMPORT_NOTES) : [];
     /** Each note the store will take, with the files it is about to reference. */
     const staged = [];
     /** Every file staged so far, for the rollback of a refused import. */
     const stagedFiles = [];
+    const stagedIds = new Set();
     let totalBytes = 0;
     try {
       for (const raw of rawNotes) {
+        throwIfAborted(signal);
         if (raw === null || typeof raw !== 'object') continue;
         if (typeof raw.text === 'string' && raw.text.length > MAX_TEXT_LENGTH) continue;
         const files = [];
         const rawAttachments = Array.isArray(raw.attachments) ? raw.attachments : [];
         for (const rawAttachment of rawAttachments) {
+          throwIfAborted(signal);
           if (rawAttachment === null || typeof rawAttachment !== 'object') continue;
           const data = typeof rawAttachment.data === 'string' ? rawAttachment.data : '';
           if (data === '') continue;
@@ -1026,14 +1121,17 @@ export function apply(ctx) {
           pinned: raw.pinned,
           createdAt: raw.createdAt,
           updatedAt: raw.updatedAt,
+          archivedAt: raw.archivedAt,
           attachments: files.map((item) => item.attachment),
         });
-        if (note === null) {
+        // A backup list with a repeated id keeps its first occurrence; staging
+        // the later ones would leave their files referenced by nothing.
+        if (note === null || stagedIds.has(note.id)) {
           // Nothing will reference this note's files; they go back at once.
           await removeStaged(files);
           continue;
         }
-        note.deletedAt = 0;
+        stagedIds.add(note.id);
         staged.push({ note, files });
       }
     } catch (error) {
@@ -1041,18 +1139,50 @@ export function apply(ctx) {
       throw error;
     }
     if (staged.length === 0) throw badRequest('the export contains no importable notes');
+    throwIfAborted(signal);
 
     // A merge replaces same-id notes wholesale; keep a snapshot so a bad
     // import can be rolled back by hand from snapshots/<ts>-pre-import/.
-    await forceSnapshot('pre-import');
-    const landed = staged.flatMap((item) => item.files);
+    await forceSnapshot('pre-import', signal);
+    throwIfAborted(signal);
+    let importedCount = 0;
+    let skippedTrashed = 0;
+    let removedCount = 0;
     const obsolete = await mutate(async (state) => {
-      // Under the lock the staged files move into `files/`: until this moment
-      // no sweep could see them, and from it on a note references each one.
-      for (const item of landed) await landAttachment(item.stagedPath, item.attachment.storedName);
       const removed = [];
       let historyDirty = false;
-      for (const { note } of staged) {
+      // Merge never resurrects a trashed note; replace treats the backup as
+      // the whole store, so a same-id trashed note is restored from it.
+      const trashedIds = new Set(state.notes.filter((note) => note.deletedAt).map((note) => note.id));
+      const incoming = [];
+      for (const item of staged) {
+        if (mode === 'merge' && trashedIds.has(item.note.id)) {
+          skippedTrashed += 1;
+          await removeStaged(item.files);
+          continue;
+        }
+        incoming.push(item);
+      }
+      importedCount = incoming.length;
+      if (incoming.length === 0) return false;
+      // Under the lock the staged files move into `files/`: until this moment
+      // no sweep could see them, and from it on a note references each one.
+      for (const item of incoming) {
+        for (const file of item.files) await landAttachment(file.stagedPath, file.attachment.storedName);
+      }
+      const incomingIds = new Set(incoming.map((item) => item.note.id));
+      if (mode === 'replace') {
+        const removedIds = [];
+        for (const note of state.notes) {
+          if (incomingIds.has(note.id)) continue;
+          removed.push(...note.attachments);
+          removedIds.push(note.id);
+          removedCount += 1;
+        }
+        state.notes = state.notes.filter((note) => incomingIds.has(note.id));
+        if (removedIds.length > 0) await dropHistory(removedIds);
+      }
+      for (const { note } of incoming) {
         const index = state.notes.findIndex((item) => item.id === note.id);
         if (index < 0) {
           state.notes.push(note);
@@ -1060,10 +1190,12 @@ export function apply(ctx) {
         }
         const current = state.notes[index];
         // A text-only export carries no attachment payloads; keep the live files
-        // instead of silently dropping them from the merged note.
-        const next = note.attachments.length === 0 && current.attachments.length > 0
-          ? { ...note, attachments: current.attachments }
-          : note;
+        // instead of silently dropping them from the merged note. In replace
+        // mode a trashed same-id note is being restored, not kept: it starts
+        // from what the backup carries.
+        const keepAttachments = note.attachments.length === 0 && current.attachments.length > 0
+          && (mode === 'merge' || !current.deletedAt);
+        const next = keepAttachments ? { ...note, attachments: current.attachments } : note;
         // Recorded in memory; the history document is rewritten once below.
         if (current.text !== next.text) historyDirty = (await recordHistory(current, true, false)) || historyDirty;
         if (next.attachments !== current.attachments) removed.push(...current.attachments);
@@ -1071,9 +1203,16 @@ export function apply(ctx) {
       }
       if (historyDirty) await persistHistory();
       return removed;
-    });
+    }, signal);
     await removeFiles(await unreferencedFiles(obsolete));
-    return json({ ok: true, imported: staged.length, skipped: rawNotes.length - staged.length });
+    return json({
+      ok: true,
+      mode,
+      imported: importedCount,
+      skipped: rawNotes.length - importedCount - skippedTrashed,
+      skippedTrashed,
+      removed: removedCount,
+    });
   }
 
   /** Earlier texts of one note, newest first. */
@@ -1088,6 +1227,8 @@ export function apply(ctx) {
   }
 
   async function handleFile(request) {
+    const signal = request.signal;
+    throwIfAborted(signal);
     const url = new URL(request.url);
     const id = url.searchParams.get('id') || '';
     const requestedThumb = url.searchParams.get('variant') === 'thumb';
@@ -1128,6 +1269,7 @@ export function apply(ctx) {
     // origin.
     const servingThumb = requestedThumb && servedName === attachment.thumbName;
     const servedType = servingThumb ? 'image/webp' : attachment.type;
+    throwIfAborted(signal);
     const inline = (INLINE_IMAGE_TYPES.test(servedType) || servedType === 'application/pdf') && url.searchParams.get('download') !== '1';
     // An attachment's bytes never change under its id, but a year of immutable
     // entries kept deleted files in the browser cache long after the store
@@ -1240,25 +1382,34 @@ export function apply(ctx) {
     await Promise.all(files.map((item) => rm(item.stagedPath, { force: true }).catch(() => {})));
   }
 
-  async function saveAttachment(bytes, name, type) {
+  async function saveAttachment(bytes, name, type, signal) {
+    throwIfAborted(signal);
     const { attachment, stagedPath } = await stageAttachment(bytes, name, type);
     // Under the lock the file lands and is registered as one step: no sweep —
     // this process's or another host's — can run between the two and call it
     // an orphan. Writers serialize through the mutation queue and the notes
     // lock, so a concurrent first loadPending cannot lose the entry to a
     // cache overwrite.
-    return enqueue(() => withNotesLock(async () => {
-      await landAttachment(stagedPath, attachment.storedName);
-      const list = await loadPending();
-      if (!list.some((item) => item.id === attachment.id)) list.push({ ...attachment, savedAt: Date.now() });
-      if (list.length > PENDING_MAX) list.splice(0, list.length - PENDING_MAX);
-      try {
-        await writePending();
-      } catch (error) {
-        ctx.logger?.warn?.('scratchpad: could not persist the pending upload:', error instanceof Error ? error.message : String(error));
-      }
-      return attachment;
-    }));
+    try {
+      return await enqueue(() => withNotesLock(async () => {
+        await landAttachment(stagedPath, attachment.storedName);
+        const list = await loadPending();
+        if (!list.some((item) => item.id === attachment.id)) list.push({ ...attachment, savedAt: Date.now() });
+        if (list.length > PENDING_MAX) list.splice(0, list.length - PENDING_MAX);
+        try {
+          await writePending();
+        } catch (error) {
+          ctx.logger?.warn?.('scratchpad: could not persist the pending upload:', error instanceof Error ? error.message : String(error));
+        }
+        return attachment;
+      }, signal), signal);
+    } catch (error) {
+      // Aborted before it landed (or failed while waiting for the lock): the
+      // staged file is nobody's draft, so remove it now.
+      await rm(stagedPath, { force: true }).catch(() => {});
+      recentUploads.delete(attachment.id);
+      throw error;
+    }
   }
 
   async function removeFiles(attachments) {
@@ -1393,8 +1544,9 @@ export function apply(ctx) {
    * build short, but then it leaves at most the scratch folder: no snapshot,
    * never taken for today's, swept once it is stale.
    */
-  async function takeSnapshot(label) {
+  async function takeSnapshot(label, signal) {
     return enqueue(async () => {
+      throwIfAborted(signal);
       const state = await load();
       const root = join(baseDir, SNAPSHOT_DIR);
       const dir = join(root, snapshotStamp(label));
@@ -1414,6 +1566,7 @@ export function apply(ctx) {
         }
         const captured = new Set();
         await Promise.all([...names].map(async (name) => {
+          throwIfAborted(signal);
           const from = join(filesDir, name);
           const to = join(scratchFiles, name);
           try {
@@ -1440,7 +1593,7 @@ export function apply(ctx) {
         await withNotesLock(async () => {
           await mkdir(root, { recursive: true, mode: DIR_MODE });
           await publishSnapshot(scratch, dir);
-        });
+        }, signal);
       } catch (error) {
         failure = error;
       }
@@ -1449,7 +1602,7 @@ export function apply(ctx) {
       if (failure) throw failure;
       await rotateSnapshots();
       return dir;
-    });
+    }, signal);
   }
 
   /**
@@ -1529,9 +1682,10 @@ export function apply(ctx) {
     await takeSnapshot();
   }
 
-  /** Best-effort snapshot before a destructive operation; never blocks it. */
-  function forceSnapshot(label) {
-    return takeSnapshot(label).catch((error) => {
+  /** Best-effort snapshot before a destructive operation; never blocks it. An abort still ends the request. */
+  function forceSnapshot(label, signal) {
+    return takeSnapshot(label, signal).catch((error) => {
+      if (isAbortError(error, signal)) throw error;
       ctx.logger?.warn?.('scratchpad: pre-change snapshot failed:', error instanceof Error ? error.message : String(error));
     });
   }
@@ -1572,7 +1726,7 @@ export function apply(ctx) {
       await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
       await rotateBackup(true);
       return count;
-    }));
+    }, request.signal), request.signal);
     return json({ ok: true, removed });
   }
 
@@ -1650,14 +1804,15 @@ export function apply(ctx) {
     const state = await readState();
     if (!findNote(state, id)) return missingNote(state, id, `No scratchpad note with id "${id}". Call scratchpad_list to see the available notes.`);
     const bytes = await readLocalFile(path);
-    const attachment = await saveAttachment(bytes, displayName, mimeFromExtension(realName));
+    exec.signal.throwIfAborted();
+    const attachment = await saveAttachment(bytes, displayName, mimeFromExtension(realName), exec.signal);
     const outcome = await mutate((current) => {
       const note = findNote(current, id);
       if (!note) return false;
       note.attachments.push(attachment);
       note.updatedAt = Date.now();
       return true;
-    });
+    }, exec.signal);
     if (outcome !== true) {
       // The note vanished mid-flight; the stored copy would be an orphan, so
       // remove it now instead of waiting for the sweep.
@@ -1855,7 +2010,7 @@ export function apply(ctx) {
         };
         await mutate((state) => {
           state.notes.push(note);
-        });
+        }, exec.signal);
         return `Created scratchpad note ${note.id}: ${previewOf(note)}`;
       },
     },
@@ -1895,7 +2050,7 @@ export function apply(ctx) {
           note.updatedAt = Date.now();
           note.source = 'agent';
           return note.text;
-        });
+        }, exec.signal);
         if (typeof saved !== 'string') return declinedNote(id, `No scratchpad note with id "${id}". It was deleted while the tool was running.`);
         return `Appended to scratchpad note ${id} (${saved.length} characters now).`;
       },
@@ -1930,7 +2085,7 @@ export function apply(ctx) {
           note.updatedAt = Date.now();
           note.source = 'agent';
           return note.text;
-        });
+        }, exec.signal);
         if (typeof saved !== 'string') return declinedNote(id, `No scratchpad note with id "${id}". It was deleted while the tool was running.`);
         return `Updated scratchpad note ${id} (${saved.length} characters).`;
       },
@@ -1958,7 +2113,7 @@ export function apply(ctx) {
           if (index < 0 || current.notes[index].deletedAt || isPrivateNote(current.notes[index])) return false;
           current.notes[index] = { ...current.notes[index], deletedAt: Date.now() };
           return true;
-        });
+        }, exec.signal);
         if (outcome !== true) return declinedNote(id, `No scratchpad note with id "${id}". It was deleted while the tool was running.`);
         return `Deleted scratchpad note ${id}.`;
       },
@@ -1988,7 +2143,7 @@ export function apply(ctx) {
           note.archivedAt = archiving ? Date.now() : 0;
           note.updatedAt = Date.now();
           return true;
-        });
+        }, exec.signal);
         if (outcome !== true) return declinedNote(id, `No scratchpad note with id "${id}". It was deleted while the tool was running.`);
         return (archiving ? 'Archived scratchpad note ' : 'Unarchived scratchpad note ') + id + '.';
       },
@@ -2075,35 +2230,42 @@ export function apply(ctx) {
         }),
       }));
 
-      // A previous plugin generation may still own a path after a hot reload.
-      // Patch that entry in place instead of failing, and re-check on a timer in
-      // case the retired generation's disposer removes it later.
-      const ensure = () => {
-        for (const route of definitions) {
-          const existing = connection.fetchRoutes?.get?.(route.path);
-          if (existing) {
-            existing.fetch = route.fetch;
-            existing.methods = new Set(route.methods);
-            existing.requestBody = 'buffered';
-            continue;
+      // Every route is owned by this plugin scope through the official
+      // registry: its effect disposer unregisters the path on unload. During a
+      // hot reload the previous generation can still hold a path for a moment;
+      // retry a few times with backoff instead of reaching into the registry's
+      // private route map. The retry is bounded, so no polling timer survives.
+      let disposed = false;
+      const retryTimers = new Set();
+      const registerRoute = (route, attempt) => {
+        if (disposed) return;
+        try {
+          scoped.effect(() => register({
+            path: route.path,
+            methods: route.methods,
+            requestBody: 'buffered',
+            fetch: route.fetch,
+          }), `scratchpad: ${route.path}`);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (/already registered/i.test(message) && attempt < ROUTE_RETRY_DELAYS_MS.length) {
+            const timer = setTimeout(() => {
+              retryTimers.delete(timer);
+              registerRoute(route, attempt + 1);
+            }, ROUTE_RETRY_DELAYS_MS[attempt]);
+            if (typeof timer.unref === 'function') timer.unref();
+            retryTimers.add(timer);
+            return;
           }
-          try {
-            scoped.effect(() => register({
-              path: route.path,
-              methods: route.methods,
-              requestBody: 'buffered',
-              fetch: route.fetch,
-            }), `scratchpad: ${route.path}`);
-          } catch (error) {
-            ctx.logger?.warn?.(`scratchpad: could not register ${route.path}: ${error instanceof Error ? error.message : String(error)}`);
-          }
+          ctx.logger?.warn?.(`scratchpad: could not register ${route.path}: ${message}`);
         }
       };
-      ensure();
-      scoped.effect(() => {
-        const timer = setInterval(ensure, 5000);
-        return () => clearInterval(timer);
-      }, 'scratchpad: route watchdog');
+      for (const route of definitions) registerRoute(route, 0);
+      scoped.effect(() => () => {
+        disposed = true;
+        for (const timer of retryTimers) clearTimeout(timer);
+        retryTimers.clear();
+      }, 'scratchpad: route retry timers');
     } catch (error) {
       ctx.logger?.warn?.(`scratchpad: route registration failed: ${error instanceof Error ? error.message : String(error)}`);
     }

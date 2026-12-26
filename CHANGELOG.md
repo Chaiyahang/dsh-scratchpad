@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.9.3 — 2026-12-26
+
+### Fixed
+
+- **恢复历史版本不再丢掉被覆盖的当前版本**：历史面板的「恢复」此前走普通自动保存，10 分钟合并窗口内会被合并，刚被替换掉的文本没有记入历史。现在恢复改为 checkpoint 保存（清掉防抖定时器后直接 `flush(true)`），被覆盖的版本必进历史，响应里的 `historyCount` 同步更新
+- **导入备份不再复活回收站里的便签**：此前导入对同 id 便签直接写回 `deletedAt = 0`，回收站里删掉的便签会被旧备份复活。默认 merge 模式遇到回收站里的同 id 便签直接跳过并清理其暂存附件，不计入导入；备份里重复 id 只保留第一条；导出带 `archivedAt`，导入后归档状态按备份恢复
+- **路由注册改用官方 `fetch.register` 生命周期**：移除每 5 秒轮询私有 `connection.fetchRoutes` 的看门狗。改为在 `ctx.effect` 里调用公开的 `connection.fetch.register(...)`，由作用域清理负责注销；热重载重叠期 `already registered` 冲突按 `[50, 150, 400, 1000, 2000]` ms 有限退避重试，不再泄漏定时器或访问私有字段
+- **取消请求能真正中断排队与长操作**：`request.signal` / Agent 工具 `exec.signal` 穿透任务队列、notes 锁等待、上传 / 导入 / 导出循环与快照复制；排队或等锁中的请求取消后立即返回 HTTP 499（`code: 'scratchpad-aborted'`），不写库、不落盘；任务拿到锁后不中途放弃，保证内存与磁盘一致
+
+### Added
+
+- **导入可选「合并 / 替换整库」**：导入弹窗新增模式切换。合并模式保留备份里没有的现有便签，同 id 的回收站便签不复活；替换模式把整库变成备份的样子（按备份恢复同 id 回收站便签与归档状态，删除备份里没有的现有便签并清掉它们的版本历史）。弹窗按模式显示新增 / 替换 / 回收站保留 / 将删除数量，完成后提示保留下来的回收站便签数
+- **客户端交互测试（零依赖）**：新增 `tests/client-runtime.mjs`（迷你 hooks 运行时 + 浏览器 shim，桥接到真实 Host harness），并补齐回归：
+  - `tests/list-edit-pure.test.mjs`：`continueListOnEnter` 纯函数覆盖（无序 / 有序 / 多位数 / 缩进 / 任务项 / 空项退出 / 行中拆分）
+  - `tests/client-interaction.test.mjs`：新建便签 → 有序列表回车续行 → ⌘S 保存 → 预览 → 发到对话
+  - `tests/client-history-ui.test.mjs`：历史面板点「恢复」后被覆盖版本留在历史
+  - `tests/client-import-ui.test.mjs`：导入弹窗计数、合并模式不复活回收站、替换模式整库替换并恢复回收站同 id 便签
+
+### Tests
+
+- 新增 `tests/import-modes.test.mjs`（导出 `archivedAt`、merge 不复活回收站与重复 id、replace 整库替换 / 恢复 / 清历史）、`tests/signal-abort.test.mjs`（等锁与排队取消返回 499 不落库、预取消导入导出、工具取消）、`tests/history-restore.test.mjs`（checkpoint 恢复保留被覆盖版本）
+- `tests/helpers.mjs` 连接模拟只暴露公开 `fetch.register`，支持代际清理、`reload({ dispose: false })` / `disposeStale()` 模拟热重载重叠与 `signal` 透传；`tests/routes.test.mjs` 覆盖正常重载与重叠重试恢复
+- 全量 48 个测试文件通过
+
 ## 0.9.2 — 2026-12-26
 
 ### Fixed

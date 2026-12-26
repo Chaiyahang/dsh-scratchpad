@@ -15,7 +15,7 @@ window.__ModuleLoader__.load({
     /** Locale namespace and the `main` key / sidebar id share one identifier. */
     const NS = 'scratchpad';
     /** Keep in sync with package.json; tests/version.test.mjs guards the pair. */
-    const VERSION = '0.9.2';
+    const VERSION = '0.9.3';
     const PANEL_ID = 'scratchpad';
     const PANEL_ORDER = -1;
     const STYLE_ID = '@chaiyahang/dsh-scratchpad/panel.css';
@@ -201,6 +201,13 @@ window.__ModuleLoader__.load({
         'data.importFailed': 'Import failed',
         'data.importNew': 'new notes',
         'data.importReplace': 'replaced notes',
+        'data.importMode': 'Import mode',
+        'data.importModeMerge': 'Merge',
+        'data.importModeReplace': 'Replace all',
+        'data.importTrashedKept': 'kept in trash:',
+        'data.importTrashedHint': 'Notes with the same id that are in the trash stay deleted; an old backup does not restore them.',
+        'data.importRemoved': 'notes removed:',
+        'data.importReplaceModeHint': 'Replace all makes the store match this backup: every current note not in the file is deleted, including notes in the trash.',
         'data.importConfirm': 'Import now',
         'data.importCancel': 'Cancel',
         'data.exportFailed': 'Export failed',
@@ -381,6 +388,13 @@ window.__ModuleLoader__.load({
         'data.importFailed': '导入失败',
         'data.importNew': '新增',
         'data.importReplace': '替换',
+        'data.importMode': '导入方式',
+        'data.importModeMerge': '合并',
+        'data.importModeReplace': '替换整库',
+        'data.importTrashedKept': '回收站中保留',
+        'data.importTrashedHint': '回收站中同 id 的便签保持删除；旧备份不会把它们恢复。',
+        'data.importRemoved': '将删除',
+        'data.importReplaceModeHint': '替换整库会让便签库与这份备份完全一致：备份中没有的当前便签都会被删除，包括回收站里的便签。',
         'data.importConfirm': '确认导入',
         'data.importCancel': '取消',
         'data.exportFailed': '导出失败',
@@ -1576,6 +1590,61 @@ window.__ModuleLoader__.load({
       });
       const body = next.join('\n');
       return { text: text.slice(0, lineStart) + body + text.slice(lineEnd), start: lineStart, end: lineStart + body.length };
+    }
+
+    /**
+     * Markdown list continuation for Enter at a collapsed caret. Returns the
+     * rewritten text and caret span, or null when Enter should do its normal
+     * newline. On a list line with content it inserts the next prefix; on an
+     * EMPTY list item it strips the marker and leaves the list.
+     *
+     * Pure so the editing command can be unit-tested without a textarea.
+     */
+    function continueListOnEnter(value, start, end) {
+      if (start !== end) return null;
+      const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+      const lineEnd = value.indexOf('\n', start) === -1 ? value.length : value.indexOf('\n', start);
+      const line = value.slice(lineStart, start);
+      const atLineEnd = start === lineEnd;
+      const trimmed = line.trimStart();
+      const indent = line.slice(0, line.length - trimmed.length);
+      let prefix = null;
+      let markerLength = 0;
+      let nextPrefix = null;
+      const isDash = trimmed[0] === '-' || trimmed[0] === '*';
+      const isTask = isDash && trimmed.length >= 6 && trimmed[1] === ' ' && trimmed[2] === '['
+        && (trimmed[3] === ' ' || trimmed[3] === 'x' || trimmed[3] === 'X') && trimmed[4] === ']' && trimmed[5] === ' ';
+      const isBullet = !isTask && isDash && trimmed.length >= 2 && trimmed[1] === ' ';
+      const dotAt = trimmed.indexOf('. ');
+      const isOrdered = !isTask && !isBullet && dotAt > 0
+        && trimmed.slice(0, dotAt).split('').every((ch) => ch >= '0' && ch <= '9');
+      if (isTask) {
+        prefix = indent + trimmed.slice(0, 6);
+        markerLength = 6;
+        nextPrefix = indent + trimmed[0] + ' [ ] ';
+      } else if (isBullet) {
+        prefix = indent + trimmed.slice(0, 2);
+        markerLength = 2;
+        nextPrefix = prefix;
+      } else if (isOrdered) {
+        const num = trimmed.slice(0, dotAt);
+        prefix = indent + num + '. ';
+        markerLength = num.length + 2;
+        nextPrefix = indent + (Number(num) + 1) + '. ';
+      }
+      if (prefix === null) return null;
+      // Empty item means the whole line is nothing but its marker. Checked
+      // against the line itself: value.slice(start, lineEnd) is always '' at
+      // line end, which made Enter treat every list line as empty and drop it.
+      const body = trimmed.slice(markerLength).trim();
+      if (atLineEnd && body === '') {
+        // Empty item: exit the list by stripping the prefix from this line.
+        const kept = [value.slice(0, lineStart + indent.length), value.slice(start)];
+        return { text: kept.join(''), start: kept[0].length, end: kept[0].length };
+      }
+      const parts = [value.slice(0, start), '\n' + nextPrefix, value.slice(start)];
+      const caret = start + 1 + nextPrefix.length;
+      return { text: parts.join(''), start: caret, end: caret };
     }
 
     function toPlainExcerpt(text) {
@@ -3920,7 +3989,12 @@ window.__ModuleLoader__.load({
         }
       }, []);
 
-      /** Put an old version back into the editor; the normal save flow takes over. */
+      /**
+       * Put an old version back into the editor and save it as a checkpoint:
+       * checkpoints record the text they replace, so the version being
+       * restored-over stays in the history. A plain autosave would be merged
+       * into the current burst and the overwritten version would vanish.
+       */
       const restoreHistoryVersion = useCallback((entry) => {
         const current = editorRef.current;
         if (!current.id || entry === null || typeof entry !== 'object' || typeof entry.text !== 'string') return;
@@ -3928,10 +4002,12 @@ window.__ModuleLoader__.load({
         dirtyRef.current = true;
         updateEditor(next);
         queueDraft(next);
-        scheduleSave(next);
+        window.clearTimeout(timerRef.current);
+        pendingRef.current = next;
+        void flush(true);
         setPreviewMode(false);
         setHistoryOpen(false);
-      }, [queueDraft, scheduleSave, updateEditor]);
+      }, [flush, queueDraft, updateEditor]);
 
       /**
        * Paste: images upload as attachments; rich HTML converts to Markdown
@@ -3996,55 +4072,11 @@ window.__ModuleLoader__.load({
           // Markdown list continuation: Enter on a list line inserts the next
           // prefix; Enter on an EMPTY list item exits the list.
           const element = textareaRef.current;
-          if (!element || element.selectionStart !== element.selectionEnd) return;
-          const start = element.selectionStart;
-          const value = element.value;
-          const lineStart = value.lastIndexOf('\n', start - 1) + 1;
-          const lineEnd = value.indexOf('\n', start) === -1 ? value.length : value.indexOf('\n', start);
-          const line = value.slice(lineStart, start);
-          const atLineEnd = start === lineEnd;
-          const trimmed = line.trimStart();
-          const indent = line.slice(0, line.length - trimmed.length);
-          let prefix = null;
-          let markerLength = 0;
-          let nextPrefix = null;
-          const isDash = trimmed[0] === '-' || trimmed[0] === '*';
-          const isTask = isDash && trimmed.length >= 5 && trimmed[1] === ' ' && trimmed[2] === '['
-            && (trimmed[3] === ' ' || trimmed[3] === 'x' || trimmed[3] === 'X') && trimmed[4] === ']' && trimmed[5] === ' ';
-          const isBullet = !isTask && isDash && trimmed.length >= 2 && trimmed[1] === ' ';
-          const dotAt = trimmed.indexOf('. ');
-          const isOrdered = !isTask && !isBullet && dotAt > 0
-            && trimmed.slice(0, dotAt).split('').every((ch) => ch >= '0' && ch <= '9');
-          if (isTask) {
-            prefix = indent + trimmed.slice(0, 6);
-            markerLength = 6;
-            nextPrefix = indent + trimmed[0] + ' [ ] ';
-          } else if (isBullet) {
-            prefix = indent + trimmed.slice(0, 2);
-            markerLength = 2;
-            nextPrefix = prefix;
-          } else if (isOrdered) {
-            const num = trimmed.slice(0, dotAt);
-            prefix = indent + num + '. ';
-            markerLength = num.length + 2;
-            nextPrefix = indent + (Number(num) + 1) + '. ';
-          }
-          if (prefix === null) return;
-          // Empty item means the whole line is nothing but its marker. Checked
-          // against the line itself: value.slice(start, lineEnd) is always ''
-          // at line end, which made Enter treat every list line as empty and
-          // drop its text instead of continuing the list.
-          const body = trimmed.slice(markerLength).trim();
-          if (atLineEnd && body === '') {
-            // Empty item: exit the list by stripping the prefix from this line.
-            event.preventDefault();
-            const kept = [value.slice(0, lineStart + indent.length), value.slice(start)];
-            applyMarkdownEdit({ text: kept.join(''), start: kept[0].length, end: kept[0].length });
-            return;
-          }
+          if (!element) return;
+          const result = continueListOnEnter(element.value, element.selectionStart, element.selectionEnd);
+          if (result === null) return;
           event.preventDefault();
-          const parts = [value.slice(0, start), '\n' + nextPrefix, value.slice(start)];
-          applyMarkdownEdit({ text: parts.join(''), start: start + 1 + nextPrefix.length, end: start + 1 + nextPrefix.length });
+          applyMarkdownEdit(result);
           return;
         }
         if ((event.metaKey || event.ctrlKey) && (event.key === 'b' || event.key === 'i')) {
@@ -4273,7 +4305,7 @@ window.__ModuleLoader__.load({
       }, [selectedIds]);
 
 
-      /** Stage an import: parse the file and preview the merge impact first. */
+      /** Stage an import: parse the file and preview the impact for both modes. */
       const stageImport = useCallback(async (fileList) => {
         const file = fileList && fileList[0];
         if (!file) return;
@@ -4296,33 +4328,48 @@ window.__ModuleLoader__.load({
             && document.format === 'dsh-scratchpad' && Array.isArray(document.notes)
             ? document.notes
             : null;
-          const existing = new Set(notes.map((note) => note.id));
+          const liveIds = new Set(notes.map((note) => note.id));
+          for (const note of archived) liveIds.add(note.id);
+          const trashIds = new Set(trashed.map((note) => note.id));
+          const documentIds = new Set();
           let newCount = 0;
           let replaceCount = 0;
+          let trashedCount = 0;
           if (rawNotes !== null) {
-            // The Host keeps at most MAX_IMPORT_NOTES, so count what will land.
+            // The Host keeps at most MAX_IMPORT_NOTES and the first of a repeated id.
             for (const raw of rawNotes.slice(0, MAX_IMPORT_NOTES)) {
               if (raw === null || typeof raw !== 'object' || typeof raw.id !== 'string' || raw.id === '') continue;
-              if (existing.has(raw.id)) replaceCount += 1;
+              if (documentIds.has(raw.id)) continue;
+              documentIds.add(raw.id);
+              if (trashIds.has(raw.id)) trashedCount += 1;
+              else if (liveIds.has(raw.id)) replaceCount += 1;
               else newCount += 1;
             }
           }
-          if (newCount + replaceCount === 0) {
+          if (newCount + replaceCount + trashedCount === 0) {
             setNotice(t('data.importInvalid'));
             return;
+          }
+          // In replace mode the store becomes the backup, so current notes
+          // missing from the file are deleted (trash included).
+          let removedCount = 0;
+          for (const id of new Set([...liveIds, ...trashIds])) {
+            if (!documentIds.has(id)) removedCount += 1;
           }
           setSelectMode(false);
           setSelectedIds(new Set());
           setImportPreview({
-            document, newCount, replaceCount, name: file.name,
+            document, name: file.name, mode: 'merge',
+            newCount, replaceCount, trashedCount, removedCount,
+            totalCount: newCount + replaceCount + trashedCount,
             skipped: rawNotes === null ? 0 : Math.max(0, rawNotes.length - MAX_IMPORT_NOTES),
           });
         } finally {
           setImporting(false);
         }
-      }, [notes, t]);
+      }, [archived, notes, t, trashed]);
 
-      /** Run the staged import after the user confirms the merge preview. */
+      /** Run the staged import after the user confirms the preview. */
       const confirmImport = useCallback(async () => {
         const staged = importPreview;
         if (!staged) return;
@@ -4334,7 +4381,7 @@ window.__ModuleLoader__.load({
           const result = await apiJson(`${API}/import`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ mode: 'merge', document: backup }),
+            body: JSON.stringify({ mode: staged.mode === 'replace' ? 'replace' : 'merge', document: backup }),
           });
           const snapshot = await fetchSnapshot();
           setNotes(sortNotes(snapshot.notes));
@@ -4346,13 +4393,23 @@ window.__ModuleLoader__.load({
             updateEditor(copyOf(fresh));
             baseRef.current = fresh.updatedAt;
             setSaveState('saved');
+          } else if (!fresh && current.id && !dirtyRef.current) {
+            // A replace import removed the open note: leave a clean composer
+            // instead of an editor bound to a note that no longer exists.
+            baseRef.current = 0;
+            dirtyRef.current = false;
+            setConflict(null);
+            updateEditor(emptyEditor());
           }
           revisionRef.current = snapshot.revision;
           // The Host counts what it left out (a malformed note, or one over
           // the text limit): a restore that dropped notes in silence would be
           // worse than one that was refused.
           const leftOut = Number(result.skipped) || 0;
-          setNotice(t('data.imported') + (leftOut > 0 ? ' · ' + t('data.importSkipped') + ' ' + leftOut : ''));
+          const keptTrash = Number(result.skippedTrashed) || 0;
+          setNotice(t('data.imported')
+            + (leftOut > 0 ? ' · ' + t('data.importSkipped') + ' ' + leftOut : '')
+            + (keptTrash > 0 ? ' · ' + t('data.importTrashedKept') + ' ' + keptTrash : ''));
         } catch (error) {
           setNotice(`${t('data.importFailed')}: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
@@ -5350,35 +5407,68 @@ window.__ModuleLoader__.load({
             onSend: sendAttachmentToChat,
             onSaveNote: saveAttachmentAsNote,
           }) : null,
-          importPreview ? h('div', {
-            className: 'dsh-sp__modal',
-            role: 'dialog',
-            'aria-modal': 'true',
-            'aria-label': t('data.importConfirm'),
-          },
-          h('div', { className: 'dsh-sp__modalTitle' }, t('data.importConfirm')),
-          h('div', { className: 'dsh-sp__modalFile' }, importPreview.name),
-          h('div', { className: 'dsh-sp__modalRow' },
-            h('span', null, t('data.importFileCount') + ' ' + (importPreview.newCount + importPreview.replaceCount))),
-          h('div', { className: 'dsh-sp__modalRow' },
-            h('span', null, t('data.importNew') + ' ' + importPreview.newCount),
-            importPreview.replaceCount > 0 ? h('span', { className: 'dsh-sp__modalWarn' }, t('data.importReplace') + ' ' + importPreview.replaceCount) : null),
-          importPreview.replaceCount > 0 ? h('div', { className: 'dsh-sp__modalNote' }, t('data.importReplaceHint')) : null,
-          importPreview.skipped > 0 ? h('div', { className: 'dsh-sp__modalNote' }, t('data.importTruncated') + ' ' + importPreview.skipped) : null,
-          h('div', { className: 'dsh-sp__bar' },
-            h('span', { className: 'dsh-sp__barSpacer' }),
-            h('button', {
-              type: 'button',
-              className: 'dsh-sp__textBtn',
-              disabled: importing,
-              onClick: () => setImportPreview(null),
-            }, t('data.importCancel')),
-            h('button', {
-              type: 'button',
-              className: 'dsh-sp__new',
-              disabled: importing,
-              onClick: () => { void confirmImport(); },
-            }, importing ? t('data.importing') : t('data.importConfirm')))) : null,
+          importPreview ? (() => {
+            const replaceMode = importPreview.mode === 'replace';
+            const newCount = importPreview.newCount || 0;
+            const replaceCount = importPreview.replaceCount || 0;
+            const trashedCount = importPreview.trashedCount || 0;
+            const removedCount = importPreview.removedCount || 0;
+            const totalCount = importPreview.totalCount ?? (newCount + replaceCount + trashedCount);
+            return h('div', {
+              className: 'dsh-sp__modal',
+              role: 'dialog',
+              'aria-modal': 'true',
+              'aria-label': t('data.importConfirm'),
+            },
+            h('div', { className: 'dsh-sp__modalTitle' }, t('data.importConfirm')),
+            h('div', { className: 'dsh-sp__modalFile' }, importPreview.name),
+            h('div', { className: 'dsh-sp__segmented', role: 'tablist', 'aria-label': t('data.importMode') },
+              h('button', {
+                type: 'button',
+                role: 'tab',
+                className: 'dsh-sp__tab',
+                'aria-selected': !replaceMode,
+                disabled: importing,
+                onClick: () => setImportPreview((previous) => (previous ? { ...previous, mode: 'merge' } : previous)),
+              }, t('data.importModeMerge')),
+              h('button', {
+                type: 'button',
+                role: 'tab',
+                className: 'dsh-sp__tab',
+                'aria-selected': replaceMode,
+                disabled: importing,
+                onClick: () => setImportPreview((previous) => (previous ? { ...previous, mode: 'replace' } : previous)),
+              }, t('data.importModeReplace'))),
+            h('div', { className: 'dsh-sp__modalRow' },
+              h('span', null, t('data.importFileCount') + ' ' + totalCount)),
+            replaceMode
+              ? h('div', { className: 'dsh-sp__modalRow' },
+                  h('span', null, t('data.importModeReplace') + ' ' + totalCount),
+                  removedCount > 0 ? h('span', { className: 'dsh-sp__modalWarn' }, t('data.importRemoved') + ' ' + removedCount) : null)
+              : h('div', { className: 'dsh-sp__modalRow' },
+                  h('span', null, t('data.importNew') + ' ' + newCount),
+                  replaceCount > 0 ? h('span', { className: 'dsh-sp__modalWarn' }, t('data.importReplace') + ' ' + replaceCount) : null,
+                  trashedCount > 0 ? h('span', null, t('data.importTrashedKept') + ' ' + trashedCount) : null),
+            replaceMode
+              ? h('div', { className: 'dsh-sp__modalNote' }, t('data.importReplaceModeHint'))
+              : (replaceCount > 0 ? h('div', { className: 'dsh-sp__modalNote' }, t('data.importReplaceHint')) : null),
+            !replaceMode && trashedCount > 0 ? h('div', { className: 'dsh-sp__modalNote' }, t('data.importTrashedHint')) : null,
+            (importPreview.skipped || 0) > 0 ? h('div', { className: 'dsh-sp__modalNote' }, t('data.importTruncated') + ' ' + importPreview.skipped) : null,
+            h('div', { className: 'dsh-sp__bar' },
+              h('span', { className: 'dsh-sp__barSpacer' }),
+              h('button', {
+                type: 'button',
+                className: 'dsh-sp__textBtn',
+                disabled: importing,
+                onClick: () => setImportPreview(null),
+              }, t('data.importCancel')),
+              h('button', {
+                type: 'button',
+                className: 'dsh-sp__new',
+                disabled: importing,
+                onClick: () => { void confirmImport(); },
+              }, importing ? t('data.importing') : t('data.importConfirm'))));
+          })() : null,
           // Asked for from the menu, never fired from there: removing every
           // snapshot cannot be undone, so the count is stated first.
           backupPurge ? h('div', {

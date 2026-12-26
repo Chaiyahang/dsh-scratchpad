@@ -19,13 +19,14 @@ const slice = source.slice(start, end);
 const warnings = [];
 const build = (lockFile, overrides = {}) => new Function(
   'ctx', 'baseDir', 'lockFile', 'breakFile', 'lockToken', 'NOTES_LOCK_TIMEOUT_MS', 'NOTES_LOCK_STALE_MS', 'FILE_MODE', 'DIR_MODE',
-  'mkdir', 'open', 'stat', 'unlink', 'readFile', 'delay',
+  'mkdir', 'open', 'stat', 'unlink', 'readFile', 'delay', 'throwIfAborted',
   `${slice}\nreturn { withNotesLock };`,
 )(
   { logger: { warn: (line) => warnings.push(line) } },
   '.', lockFile, `${lockFile}.break`, 'me:token', overrides.timeoutMs ?? 2000, 15000, 0o600, 0o700,
   async () => {}, overrides.open ?? open, stat, unlink, readFile,
   (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  (signal) => { if (signal?.aborted) throw signal.reason ?? new Error('aborted'); },
 );
 
 const dir = await mkdtemp(join(tmpdir(), 'dsh-scratchpad-lock-'));

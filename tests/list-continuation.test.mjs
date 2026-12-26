@@ -18,14 +18,18 @@ function slice(startMarker, endMarker) {
 }
 
 // --- The real onEditorKeyDown callback, wired to a fake textarea ---
+const continueListOnEnter = new Function(
+  `${slice('function continueListOnEnter(value, start, end) {', 'function toPlainExcerpt(text) {')}
+  return continueListOnEnter;`,
+)();
 let applied = null;
 const textareaRef = { current: null };
 const useCallback = (fn) => fn;
 const onEditorKeyDown = new Function(
-  'textareaRef', 'applyMarkdownEdit', 'startDraft', 'wrapSelection', 'flush', 'useCallback',
+  'textareaRef', 'continueListOnEnter', 'applyMarkdownEdit', 'startDraft', 'wrapSelection', 'flush', 'useCallback',
   `${slice('const onEditorKeyDown = useCallback((event) => {', '}, [startDraft, wrapSelection, flush, applyMarkdownEdit]);')}
   }, [startDraft, wrapSelection, flush, applyMarkdownEdit]); return onEditorKeyDown;`,
-)(textareaRef, (result) => { applied = result; }, () => {}, () => {}, () => {}, useCallback);
+)(textareaRef, continueListOnEnter, (result) => { applied = result; }, () => {}, () => {}, () => {}, useCallback);
 
 function pressEnter(value, selectionStart, selectionEnd = selectionStart) {
   applied = null;

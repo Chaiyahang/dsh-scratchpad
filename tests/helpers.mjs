@@ -5,8 +5,9 @@ import { apply } from '../index.js';
 
 /**
  * One isolated Host fixture: a temp data directory, a connection registry that
- * enforces the real "one route per path" rule, captured tools, and stubbed
- * timers so the route watchdog never keeps the process alive.
+ * enforces the real "one route per path" rule and exposes only the public
+ * `fetch.register` surface, captured tools, and stubbed interval timers so the
+ * hourly sweep never keeps the process alive.
  *
  * `dir` is the data directory to use; by default a fresh one is created (and
  * owned: cleanup removes it). Passing another harness's dir makes this a
@@ -20,6 +21,8 @@ export async function createHarness(dir = null) {
   const warnings = [];
   const watchdogs = [];
 
+  // Mirrors HostConnectionService.fetch: only `register` is public. Each
+  // registration returns the effect disposer that unregisters the path.
   const connection = {
     fetch: {
       register(route) {
@@ -34,7 +37,6 @@ export async function createHarness(dir = null) {
         };
       },
     },
-    fetchRoutes: routes,
   };
 
   const realSetInterval = global.setInterval;
@@ -45,7 +47,9 @@ export async function createHarness(dir = null) {
   };
   global.clearInterval = () => {};
 
-  const makeContext = () => ({
+  /** Contexts of every live plugin generation; reload() disposes the old one first. */
+  const generations = [];
+  const makeContext = (disposers) => ({
     logger: {
       warn: (...args) => warnings.push(args.join(' ')),
       info() {},
@@ -56,7 +60,8 @@ export async function createHarness(dir = null) {
       return undefined;
     },
     effect(fn) {
-      fn();
+      const cleanup = fn();
+      if (typeof cleanup === 'function') disposers.push(cleanup);
       return () => {};
     },
     inject(names, callback) {
@@ -71,7 +76,22 @@ export async function createHarness(dir = null) {
     },
   });
 
-  apply(makeContext());
+  const disposeGeneration = (disposers) => {
+    for (const cleanup of disposers.splice(0).reverse()) {
+      try {
+        const result = cleanup();
+        if (result && typeof result.catch === 'function') result.catch(() => {});
+      } catch {}
+    }
+  };
+
+  const startGeneration = () => {
+    const disposers = [];
+    generations.push(disposers);
+    apply(makeContext(disposers));
+  };
+
+  startGeneration();
 
   const request = async (method, path, options = {}) => {
     const url = new URL(`http://127.0.0.1:1${path}`);
@@ -80,6 +100,7 @@ export async function createHarness(dir = null) {
       else url.searchParams.set(key, value);
     }
     const init = { method };
+    if (options.signal !== undefined) init.signal = options.signal;
     init.headers = { ...(options.headers ?? {}) };
     if (options.json !== undefined) {
       init.body = JSON.stringify(options.json);
@@ -98,10 +119,10 @@ export async function createHarness(dir = null) {
     return { status: response.status, headers: response.headers, body, buffer };
   };
 
-  const runTool = (name, args = {}) => {
+  const runTool = (name, args = {}, options = {}) => {
     const definition = tools.find((tool) => tool.name === name);
     if (definition === undefined) throw new Error(`missing tool ${name}`);
-    return definition.execute(args, { signal: new AbortController().signal });
+    return definition.execute(args, { signal: options.signal ?? new AbortController().signal });
   };
 
   return {
@@ -112,8 +133,25 @@ export async function createHarness(dir = null) {
     watchdogs,
     request,
     runTool,
-    reload: () => apply(makeContext()),
+    /**
+     * Load a new plugin generation. By default the previous generation is
+     * disposed first (its effect cleanups unregister routes), as on a normal
+     * unload-then-load. With `{ dispose: false }` the old generation stays
+     * alive, reproducing the brief overlap of a hot reload.
+     */
+    reload: (options = {}) => {
+      if (options.dispose !== false) {
+        const previous = generations.pop();
+        if (previous !== undefined) disposeGeneration(previous);
+      }
+      startGeneration();
+    },
+    /** Dispose every generation except the newest (the late disposal of an old reload). */
+    disposeStale: () => {
+      while (generations.length > 1) disposeGeneration(generations.shift());
+    },
     async cleanup() {
+      while (generations.length > 0) disposeGeneration(generations.pop());
       global.setInterval = realSetInterval;
       global.clearInterval = realClearInterval;
       // A sweep or a queued write may still be in flight — it takes the notes

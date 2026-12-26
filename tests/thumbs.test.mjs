@@ -88,8 +88,8 @@ try {
   // The filed thumbnail survives a restart and the sweep: the note references it.
   harness.reload();
   assert((await noteNow()).notes[0].attachments[0].thumbName === other.storedName, 'the filed thumbnail is on disk, not only in memory');
-  // The two newest watchdog entries are the sweep interval and the route watchdog of the reloaded host.
-  harness.watchdogs.at(-2)();
+  // The newest watchdog entry is the reloaded host's sweep interval.
+  harness.watchdogs.at(-1)();
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert((await readdir(join(harness.dir, 'scratchpad', 'files'))).includes(other.storedName), 'the sweep keeps a filed thumbnail');
 

@@ -55,9 +55,8 @@ try {
   await harness.request('POST', '/api/scratchpad/notes', {
     json: { note: { id: 'pending-note', text: 'kept', createdAt: 1, updatedAt: 2, attachments: [att] } },
   });
-  // The two newest watchdog entries are the sweep interval and the route
-  // watchdog (registered in that order); fire both so the sweep runs.
-  harness.watchdogs.at(-2)();
+  // The newest watchdog entry is the reloaded host's sweep interval (the
+  // route polling watchdog is gone); fire it so the sweep runs.
   harness.watchdogs.at(-1)();
   let pruned = false;
   for (let i = 0; i < 40 && !pruned; i += 1) {
