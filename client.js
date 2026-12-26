@@ -15,7 +15,7 @@ window.__ModuleLoader__.load({
     /** Locale namespace and the `main` key / sidebar id share one identifier. */
     const NS = 'scratchpad';
     /** Keep in sync with package.json; tests/version.test.mjs guards the pair. */
-    const VERSION = '0.9.1';
+    const VERSION = '0.9.2';
     const PANEL_ID = 'scratchpad';
     const PANEL_ORDER = -1;
     const STYLE_ID = '@chaiyahang/dsh-scratchpad/panel.css';
@@ -3881,7 +3881,13 @@ window.__ModuleLoader__.load({
         if (!element) return;
         const start = typeof element.selectionStart === 'number' ? element.selectionStart : element.value.length;
         const end = typeof element.selectionEnd === 'number' ? element.selectionEnd : start;
-        applyMarkdownEdit(toggleLinePrefix(element.value, start, end, kind));
+        const result = toggleLinePrefix(element.value, start, end, kind);
+        // A single-line toggle parks the caret at the end of the rewritten
+        // line instead of selecting it: pressing Enter right after the button
+        // then continues the list rather than replacing the selected line
+        // with a bare newline. A second click still toggles the line back.
+        if (!result.text.slice(result.start, result.end).includes('\n')) result.start = result.end;
+        applyMarkdownEdit(result);
       }, [applyMarkdownEdit]);
 
       /** Insert an empty 3-column table skeleton at the caret. */
@@ -4000,6 +4006,7 @@ window.__ModuleLoader__.load({
           const trimmed = line.trimStart();
           const indent = line.slice(0, line.length - trimmed.length);
           let prefix = null;
+          let markerLength = 0;
           let nextPrefix = null;
           const isDash = trimmed[0] === '-' || trimmed[0] === '*';
           const isTask = isDash && trimmed.length >= 5 && trimmed[1] === ' ' && trimmed[2] === '['
@@ -4009,19 +4016,26 @@ window.__ModuleLoader__.load({
           const isOrdered = !isTask && !isBullet && dotAt > 0
             && trimmed.slice(0, dotAt).split('').every((ch) => ch >= '0' && ch <= '9');
           if (isTask) {
-            prefix = indent + trimmed.slice(0, 4);
+            prefix = indent + trimmed.slice(0, 6);
+            markerLength = 6;
             nextPrefix = indent + trimmed[0] + ' [ ] ';
           } else if (isBullet) {
             prefix = indent + trimmed.slice(0, 2);
+            markerLength = 2;
             nextPrefix = prefix;
           } else if (isOrdered) {
             const num = trimmed.slice(0, dotAt);
             prefix = indent + num + '. ';
+            markerLength = num.length + 2;
             nextPrefix = indent + (Number(num) + 1) + '. ';
           }
           if (prefix === null) return;
-          const rest = value.slice(start, lineEnd);
-          if (atLineEnd && rest.trim() === '') {
+          // Empty item means the whole line is nothing but its marker. Checked
+          // against the line itself: value.slice(start, lineEnd) is always ''
+          // at line end, which made Enter treat every list line as empty and
+          // drop its text instead of continuing the list.
+          const body = trimmed.slice(markerLength).trim();
+          if (atLineEnd && body === '') {
             // Empty item: exit the list by stripping the prefix from this line.
             event.preventDefault();
             const kept = [value.slice(0, lineStart + indent.length), value.slice(start)];
