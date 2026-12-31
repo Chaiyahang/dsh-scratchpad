@@ -210,6 +210,10 @@ try {
   assert(output.includes('No scratchpad note'), 'tools no longer see a deleted note');
   result = await harness.request('GET', FILES, { query: { id: trashUpload.body.attachment.id } });
   assert(result.status === 200, 'the attachment file survives the grace period');
+  result = await harness.request('POST', '/api/scratchpad/notes', { json: { note: trashNote, baseUpdatedAt: 10 } });
+  assert(result.status === 409 && result.body.error?.code === 'scratchpad-conflict', 'a stale editor save cannot resurrect a trashed note');
+  state = await harness.request('GET', '/api/scratchpad/notes', { query: { view: 'trash' } });
+  assert(state.body.notes.some((item) => item.id === 'trash-me'), 'the trashed note stays in the trash after a refused stale save');
   result = await harness.request('POST', '/api/scratchpad/notes', { json: { note: trashNote } });
   assert(result.status === 200 && result.body.note.deletedAt === 0, 're-saving restores the deleted note (undo)');
   state = await harness.request('GET', '/api/scratchpad/notes');

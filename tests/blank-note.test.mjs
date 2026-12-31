@@ -49,7 +49,7 @@ try {
 // trashed, with the same undo banner as a card delete.
 {
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
-  const start = source.indexOf('      const flush = useCallback(async (checkpoint) => {');
+  const start = source.indexOf('      const flushBody = useCallback(async (checkpoint) => {');
   const end = source.indexOf('      const scheduleSave = useCallback(', start);
   if (start < 0 || end < 0) throw new Error('client.js flush markers not found');
   const blank = (id) => ({ id, text: '', tags: [], attachments: [], updatedAt: 9 });
@@ -58,11 +58,11 @@ try {
   const build = (syncedBase, snapshot) => {
     const calls = [];
     const refs = { pendingRef: { current: null }, editorRef: { current: { id: null } } };
-    const flush = new Function('useCallback', 'pendingRef', 'editorRef', 'baseRef', 'revisionRef', 'dirtyRef', 'draftTimerRef', 'trashTimerRef',
+    const flush = new Function('useCallback', 'serializeSave', 'pendingRef', 'editorRef', 'baseRef', 'revisionRef', 'dirtyRef', 'draftTimerRef', 'trashTimerRef',
       'updateEditor', 'setNotes', 'setConflict', 'setTrash', 'setTrashed', 'setSaveState', 'setNotice', 'clearDraft', 'emptyEditor',
       'deleteNoteRemote', 'saveNoteRemote', 'fetchSnapshot', 'applyToNotes', 'sortByDeleted', 'UNDO_DELAY_MS', 'window',
       `${source.slice(start, end)}\nreturn flush;`)(
-      (fn) => fn, refs.pendingRef, refs.editorRef, { current: syncedBase }, { current: 9 }, { current: false }, { current: 0 }, { current: 0 },
+      (fn) => fn, (task) => task(), refs.pendingRef, refs.editorRef, { current: syncedBase }, { current: 9 }, { current: false }, { current: 0 }, { current: 0 },
       () => {}, () => {}, () => {}, (value) => calls.push(['setTrash', value]), (value) => calls.push(['setTrashed', value]), () => {}, () => {}, () => {}, () => ({ id: null }),
       async (...args) => calls.push(['deleteNoteRemote', ...args]),
       async () => { throw new Error('a blank note must not be saved'); },

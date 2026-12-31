@@ -1,12 +1,15 @@
 {
   "name": "@chaiyahang/dsh-scratchpad",
-  "version": "0.9.3",
+  "version": "0.10.0",
   "description": "Scratchpad panel for DeepSeek Harness: tagged notes, image and file attachments, Markdown preview with clickable tasks, send-to-chat with real attachments, a wake-up shortcut, JSON export/import, and Agent tools over Host-side storage.",
   "license": "MIT",
   "author": "chaiyahang",
   "type": "module",
   "engines": {
-    "dsh": ">=0.2.1-rc.2"
+    "dsh": ">=0.4.0-rc.2 <0.5.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "*"
   },
   "keywords": [
     "deepseek-harness",
@@ -23,13 +26,15 @@
     ".": "./index.js",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
   },
   "files": [
     "index.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
+    "docs",
     "icon.svg"
   ],
   "scripts": {

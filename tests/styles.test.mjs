@@ -66,7 +66,8 @@ const used = new Set([...css.matchAll(/var\((--dsh-sp-[a-z-]+)/g)].map((match) =
 assert(used.size >= 3, `the stylesheet uses its own tokens (${[...used].join(', ')})`);
 for (const name of used) assert(defined.has(name), `token ${name} is defined`);
 for (const [name, value] of defined) assert(!value.includes(`var(${name})`), `${name} does not reference itself`);
-assert(/^light-dark\(#/.test(defined.get('--dsh-sp-accent')), 'the accent token is a colour, not an unresolved reference');
+assert(defined.get('--dsh-sp-accent') === 'var(--dsw-alias-brand-primary)', 'the accent token follows the host brand token');
+assert(!/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|light-dark\(/.test(css), 'the stylesheet uses host theme tokens instead of literal colours');
 
 // A tag chip carries its rename and delete tools at rest like a note card
 // carries its tools: dimmed, never hidden, so they can be found without hunting.

@@ -11,6 +11,7 @@ assert(typeof plugin.apply === 'function', 'the plugin exports apply');
 // top-level engines.dsh; `dsh.engines` is not a manifest field and is ignored.
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 assert(typeof pkg.engines?.dsh === 'string' && pkg.engines.dsh.trim() !== '', 'package.json declares top-level engines.dsh');
+assert(pkg.engines.dsh.includes('>=0.4.0-rc.2') && pkg.engines.dsh.includes('<0.5.0'), 'engines.dsh names the tested 0.4 line instead of accepting every future version');
 assert(pkg.dsh?.engines === undefined, 'engines lives at the top level, not under dsh');
 
 const harness = await createHarness();
@@ -29,10 +30,8 @@ try {
     // and a render function, or register() throws.
     assert(tool.output !== null && typeof tool.output === 'object', `${tool.name} declares output`);
     assert(tool.output.schema !== null && typeof tool.output.schema === 'object', `${tool.name} output declares a schema`);
+    assert(tool.output.schema.type === 'object', `${tool.name} output schema is a canonical object (PTC-friendly)`);
     assert(typeof tool.output.render === 'function', `${tool.name} output declares render`);
-    const rendered = tool.output.render({}, 'sample');
-    assert(Array.isArray(rendered) && rendered.length > 0 && rendered[0].type === 'text',
-      `${tool.name} output renders a text block`);
     assert(Number.isFinite(tool.timeoutMs) && tool.timeoutMs > 0, `${tool.name} carries a positive timeoutMs`);
     // Omitting host means local-host-only (HOST_UNSUPPORTED on a call that
     // targets another execution host); the scratchpad store is Host-local and

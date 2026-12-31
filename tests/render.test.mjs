@@ -34,7 +34,7 @@ const useLayoutEffect = () => {};
 const React = { Fragment: 'fragment' };
 
 const build = new Function('h', 'React', 'useState', 'useEffect', 'useLayoutEffect', 'useMemo', 'useRef', 'useCallback',
-  body + '\nreturn { PanelPage, NoteCard, ArchiveCard, TrashCard, AttachmentTile, Lightbox };');
+  body + '\nreturn { PanelPage, NoteCard, ArchiveCard, TrashCard, AttachmentTile, Lightbox, SelectionSaveAction, SidebarTodoBadge };');
 const parts = build(createElement, React, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback);
 
 function assert(condition, message) {
@@ -307,4 +307,55 @@ assert(tile && typeof tile.type !== 'undefined', 'AttachmentTile renders');
 const lightboxAlone = parts.Lightbox({ attachment: note.attachments[0], attachments: note.attachments, onClose: noop, t });
 assert(lightboxAlone && typeof lightboxAlone.type !== 'undefined', 'Lightbox renders');
 
+// Gallery arrows need their own accessible names; the previous button used to
+// borrow the close label and the next button had none.
+{
+  const second = { ...note.attachments[0], id: 'att-second', name: 'second.png' };
+  const gallery = parts.Lightbox({ attachment: note.attachments[0], attachments: [note.attachments[0], second], onClose: noop, onNavigate: noop, t });
+  const buttons = [];
+  const walk = (node) => {
+    if (node === null || node === undefined || typeof node !== 'object') return;
+    if (Array.isArray(node)) { for (const child of node) walk(child); return; }
+    if (node.type === 'button') buttons.push(node);
+    if (node.props?.children !== undefined && node.children.length === 0) walk(node.props.children);
+    for (const child of node.children || []) walk(child);
+  };
+  walk(gallery);
+  assert(buttons.some((button) => button.props['aria-label'] === 'L:lightbox.previous'), 'the previous gallery arrow has its own aria-label');
+  assert(buttons.some((button) => button.props['aria-label'] === 'L:lightbox.next'), 'the next gallery arrow has its own aria-label');
+  assert(!buttons.some((button) => button.props.title === '←' && button.props['aria-label'] === 'L:lightbox.close'), 'the previous arrow no longer borrows the close label');
+}
+
 console.log('render smoke test passed');
+
+// Chat selection action: POSTs the selected text as a new note, clears the
+// selection, and keeps the button in a saved state until the pill dismisses.
+{
+  const calls = [];
+  const savedWindow = globalThis.window;
+  const savedFetch = globalThis.fetch;
+  globalThis.window = { crypto: { randomUUID: () => 'selection-note-id' }, setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {}, addEventListener() {}, removeEventListener() {} };
+  globalThis.fetch = async (path, init) => {
+    calls.push({ path, init });
+    return new Response(JSON.stringify({ ok: true, note: { id: 'selection-note-id', text: 'selected text' } }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    let cleared = false;
+    const action = parts.SelectionSaveAction({
+      readText: () => '  selected text  ',
+      clearSelection: () => { cleared = true; },
+      dismiss: () => {},
+      t,
+    });
+    assert(action.type === 'button' && action.children[0] === 'L:selection.save', 'the selection action renders its Save to Scratchpad label');
+    await action.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert(calls.length === 1 && calls[0].path === '/api/scratchpad/notes' && calls[0].init.method === 'POST', 'the selection action POSTs to the notes route');
+    const body = JSON.parse(calls[0].init.body);
+    assert(body.note.id === 'selection-note-id' && body.note.text === 'selected text', 'the selected text is trimmed and stored as a new note');
+    assert(cleared === true, 'the browser selection is cleared after saving');
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.fetch = savedFetch;
+  }
+}

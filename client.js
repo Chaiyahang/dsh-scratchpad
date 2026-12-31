@@ -15,7 +15,7 @@ window.__ModuleLoader__.load({
     /** Locale namespace and the `main` key / sidebar id share one identifier. */
     const NS = 'scratchpad';
     /** Keep in sync with package.json; tests/version.test.mjs guards the pair. */
-    const VERSION = '0.9.3';
+    const VERSION = '0.10.0';
     const PANEL_ID = 'scratchpad';
     const PANEL_ORDER = -1;
     const STYLE_ID = '@chaiyahang/dsh-scratchpad/panel.css';
@@ -27,6 +27,12 @@ window.__ModuleLoader__.load({
     const UNDO_DELAY_MS = 8000;
     const TRASH_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
     const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+    const DEFAULT_RUNTIME_CONFIG = {
+      maxAttachmentBytes: MAX_ATTACHMENT_BYTES,
+      trashRetentionDays: 7,
+      pollIntervalMs: POLL_DELAY,
+      saveDelayMs: SAVE_DELAY,
+    };
     /** Mirror the Host's import limits, so an oversized backup is refused before it is read. */
     const IMPORT_MAX_BYTES = 100 * 1024 * 1024;
     const MAX_IMPORT_NOTES = 5000;
@@ -81,6 +87,16 @@ window.__ModuleLoader__.load({
         'data.exportMdHint': 'Export every note as one Markdown file (text only, no attachments)',
         'data.clearBackups': 'Clear all backups',
         'data.clearBackupsHint': 'Delete every snapshot. The notes themselves stay; this cannot be undone',
+        'data.restoreSnapshot': 'Restore from snapshot…',
+        'data.restoreSnapshotTitle': 'Restore from snapshot',
+        'data.restoreSnapshotNote': 'Restoring replaces current notes with the chosen snapshot. A snapshot of the current state is taken first.',
+        'data.restoreSnapshotEmpty': 'No snapshots are available.',
+        'data.restoreSnapshotConfirm': 'Restore',
+        'data.restoreSnapshotRestored': 'Snapshot restored.',
+        'data.restoreSnapshotFailed': 'Could not restore the snapshot',
+        'data.snapshotCounts': 'notes',
+        'data.snapshotArchived': 'archived',
+        'data.snapshotTrashed': 'trash',
         'data.clearBackupsTitle': 'Clear all backups?',
         'data.clearBackupsCount': 'Snapshots to delete:',
         'data.clearBackupsNote': 'Daily snapshots, plus the ones taken before an import or an empty-trash. Your notes stay. This cannot be undone.',
@@ -133,7 +149,8 @@ window.__ModuleLoader__.load({
         'editor.saving': 'Saving…',
         'editor.saved': 'Saved',
         'editor.saveFailed': 'Save failed',
-        'editor.rejected': 'Skipped (over 25 MB or unreadable):',
+        'editor.rejected': 'Skipped (over the attachment size limit or unreadable):',
+        'editor.uploadDiscarded': 'The upload finished after you switched notes; its files were not attached.',
         'editor.conflict': 'This note changed elsewhere while you were editing.',
         'editor.conflictOverwrite': 'Keep my version',
         'editor.conflictAdopt': 'Use the saved version',
@@ -198,6 +215,7 @@ window.__ModuleLoader__.load({
         'data.importTooLarge': 'That file is larger than 100 MB and cannot be imported.',
         'data.importTruncated': 'Only the first 5000 notes are imported; left out:',
         'data.importSkipped': 'skipped (invalid or over the text limit):',
+        'data.importMissing': 'missing attachment payloads:',
         'data.importFailed': 'Import failed',
         'data.importNew': 'new notes',
         'data.importReplace': 'replaced notes',
@@ -229,12 +247,19 @@ window.__ModuleLoader__.load({
         'note.privateOff': 'Make this note visible to the Agent\'s tools again.',
         'note.privateFull': 'This note already has 12 tags. Remove one, then mark it private.',
         'lightbox.close': 'Close preview',
+        'lightbox.previous': 'Previous attachment',
+        'lightbox.next': 'Next attachment',
         'lightbox.download': 'Download',
         'lightbox.send': 'Send to chat',
         'lightbox.saveNote': 'Save as note',
         'lightbox.textLoading': 'Reading file…',
         'lightbox.textError': 'Could not read this text file.',
         'lightbox.textTruncated': 'Showing the first 200 KB of this file.',
+        'selection.save': 'Save to Scratchpad',
+        'selection.saving': 'Saving…',
+        'selection.saved': 'Saved',
+        'selection.failed': 'Save failed',
+        'sidebar.openTodos': 'Open to-dos',
       },
       zh: {
         'panel.title': '便签',
@@ -268,6 +293,16 @@ window.__ModuleLoader__.load({
         'data.exportMdHint': '把全部便签导出为一个 Markdown 文件（文本出口，不含附件）',
         'data.clearBackups': '清除所有备份',
         'data.clearBackupsHint': '删除全部快照（备份）。便签本身不受影响；此操作无法撤销',
+        'data.restoreSnapshot': '从快照恢复…',
+        'data.restoreSnapshotTitle': '从快照恢复',
+        'data.restoreSnapshotNote': '恢复会用所选快照替换当前便签；恢复前会先为当前状态创建一份快照。',
+        'data.restoreSnapshotEmpty': '没有可用快照。',
+        'data.restoreSnapshotConfirm': '恢复',
+        'data.restoreSnapshotRestored': '已从快照恢复。',
+        'data.restoreSnapshotFailed': '无法恢复快照',
+        'data.snapshotCounts': '条便签',
+        'data.snapshotArchived': '归档',
+        'data.snapshotTrashed': '回收站',
         'data.clearBackupsTitle': '清除所有备份？',
         'data.clearBackupsCount': '将删除的快照：',
         'data.clearBackupsNote': '包括每日快照，以及导入、清空回收站前自动留的快照。便签本身不受影响；此操作无法撤销。',
@@ -320,7 +355,8 @@ window.__ModuleLoader__.load({
         'editor.saving': '保存中…',
         'editor.saved': '已保存',
         'editor.saveFailed': '保存失败',
-        'editor.rejected': '已跳过（超过 25 MB 或无法上传）：',
+        'editor.rejected': '已跳过（超过附件大小上限或无法上传）：',
+        'editor.uploadDiscarded': '上传完成时已切换便签，附件未挂到新便签。',
         'editor.conflict': '编辑期间此便签在其他地方被修改过。',
         'editor.conflictOverwrite': '保留我的版本',
         'editor.conflictAdopt': '改用已保存版本',
@@ -385,6 +421,7 @@ window.__ModuleLoader__.load({
         'data.importTooLarge': '文件超过 100 MB，无法导入。',
         'data.importTruncated': '只导入前 5000 条便签，未导入：',
         'data.importSkipped': '未导入（格式无效或超过正文上限）：',
+        'data.importMissing': '缺失附件：',
         'data.importFailed': '导入失败',
         'data.importNew': '新增',
         'data.importReplace': '替换',
@@ -416,18 +453,25 @@ window.__ModuleLoader__.load({
         'note.privateOff': '取消私密：Agent 工具重新可以访问这条便签。',
         'note.privateFull': '这条便签已有 12 个标签，先删掉一个再设为私密。',
         'lightbox.close': '关闭预览',
+        'lightbox.previous': '上一张',
+        'lightbox.next': '下一张',
         'lightbox.download': '下载',
         'lightbox.send': '发到对话',
         'lightbox.saveNote': '存为便签',
         'lightbox.textLoading': '正在读取文件…',
         'lightbox.textError': '无法读取该文本文件。',
         'lightbox.textTruncated': '仅显示文件前 200 KB。',
+        'selection.save': '存为便签',
+        'selection.saving': '保存中…',
+        'selection.saved': '已存为便签',
+        'selection.failed': '保存失败',
+        'sidebar.openTodos': '未完成待办',
       },
     };
 
     /** Panel styles: theme tokens only, so light and dark both follow the shell. */
     const CSS = `
-    .dsh-sp{display:flex;justify-content:center;height:100%;min-height:0;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-family:inherit;--dsh-sp-accent:light-dark(#3574f0,#7da4ff);--dsh-sp-accent-text:light-dark(#2a5fd0,#8fb0ff);--dsh-sp-ease:cubic-bezier(.2,0,0,1)}
+    .dsh-sp{display:flex;justify-content:center;height:100%;min-height:0;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-family:inherit;--dsh-sp-accent:var(--dsw-alias-brand-primary);--dsh-sp-accent-text:var(--dsw-alias-brand-text);--dsh-sp-ease:cubic-bezier(.2,0,0,1)}
     .dsh-sp button:active:not(:disabled){transform:translateY(1px)}
     @media (prefers-reduced-motion:reduce){.dsh-sp *,.dsh-sp *::before,.dsh-sp *::after{transition:none!important;animation:none!important}}
     .dsh-sp__cols{display:flex;gap:16px;flex:1;min-height:0}
@@ -513,7 +557,7 @@ window.__ModuleLoader__.load({
 .dsh-sp__kebab{min-width:28px;height:28px;border:1px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary);border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0}
 .dsh-sp__kebab:hover{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
 .dsh-sp__menuWrap{position:relative;display:inline-flex}
-.dsh-sp__menu{position:absolute;top:32px;right:0;z-index:50;min-width:150px;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:4px;box-shadow:0 8px 28px rgba(0,0,0,.18);animation:dshSpMenu .15s var(--dsh-sp-ease)}
+.dsh-sp__menu{position:absolute;top:32px;right:0;z-index:50;min-width:150px;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:4px;box-shadow:0 8px 28px color-mix(in srgb,var(--dsw-alias-label-primary) 18%,transparent);animation:dshSpMenu .15s var(--dsh-sp-ease)}
 @keyframes dshSpMenu{from{opacity:0;transform:translateY(-2px)}to{opacity:1;transform:none}}
 .dsh-sp__menuItem{display:flex;width:100%;align-items:center;gap:8px;border:none;background:transparent;color:var(--dsw-alias-label-primary);border-radius:6px;padding:6px 10px;font-size:12px;line-height:1.5;letter-spacing:.01em;cursor:pointer;text-align:left;text-decoration:none}
 .dsh-sp__menuItem:hover,.dsh-sp__menuItem:focus-visible{background:var(--dsw-alias-bg-layer-2);outline:none}
@@ -596,13 +640,13 @@ window.__ModuleLoader__.load({
 .dsh-sp__lightboxBar{position:absolute;top:14px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;max-width:70vw;padding:4px 12px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1)}
 .dsh-sp__lightboxName{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsh-sp__lightboxCount{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);white-space:nowrap}
-.dsh-sp__modal{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:60;display:flex;flex-direction:column;gap:10px;width:min(420px,86vw);border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-1);padding:16px;box-shadow:0 12px 40px rgba(0,0,0,.25)}
+.dsh-sp__modal{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:60;display:flex;flex-direction:column;gap:10px;width:min(420px,86vw);border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-1);padding:16px;box-shadow:0 12px 40px color-mix(in srgb,var(--dsw-alias-label-primary) 25%,transparent)}
 .dsh-sp__modalTitle{font-size:13px;font-weight:600;line-height:1.5;color:var(--dsw-alias-label-primary)}
 .dsh-sp__modalFile{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);word-break:break-all}
 .dsh-sp__modalRow{display:flex;gap:14px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-primary)}
 .dsh-sp__modalWarn{color:var(--dsw-alias-state-warn-primary);font-weight:600}
 .dsh-sp__modalNote{font-size:12px;line-height:1.6;color:var(--dsw-alias-state-warn-primary)}
-.dsh-sp__toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:70;max-width:80vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-base);border-radius:999px;padding:8px 18px;font-size:12px;line-height:1.5;font-family:inherit;box-shadow:0 6px 24px rgba(0,0,0,.25);cursor:pointer}
+.dsh-sp__toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:70;max-width:80vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-base);border-radius:999px;padding:8px 18px;font-size:12px;line-height:1.5;font-family:inherit;box-shadow:0 6px 24px color-mix(in srgb,var(--dsw-alias-label-primary) 25%,transparent);cursor:pointer}
     .dsh-sp__chipBtn{border:1px solid var(--dsw-alias-border-l1);border-radius:999px;padding:1px 10px}
     .dsh-sp__chipBtn:hover{border-color:var(--dsh-sp-accent)}
     /* Same line box as the tag chips beside it, so the row sits on one baseline. */
@@ -623,7 +667,7 @@ window.__ModuleLoader__.load({
     .dsh-sp__tagRenameInput{flex:1;min-width:0;width:90px;border:none;background:transparent;color:var(--dsw-alias-label-primary);font-family:inherit;font-size:12px;line-height:1.5;outline:1px solid var(--dsh-sp-accent);border-radius:4px;padding:1px 4px}
     .dsh-sp__tagDel:hover{color:var(--dsw-alias-state-error-primary)}
     .dsh-sp__tile[data-confirm="true"]{border-color:var(--dsw-alias-state-error-primary)}
-    .dsh-sp__tileRemove[data-confirm="true"]{background:var(--dsw-alias-state-error-primary);color:#fff}
+    .dsh-sp__tileRemove[data-confirm="true"]{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color)}
     .dsh-sp__emptyActions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
     .dsh-sp__archiveJump{border-color:var(--dsh-sp-accent-text);color:var(--dsh-sp-accent-text);font-weight:600}
     .dsh-sp__archiveJump:hover{background:color-mix(in srgb,var(--dsh-sp-accent) 8%,transparent)}
@@ -648,7 +692,7 @@ window.__ModuleLoader__.load({
 .dsh-sp__todoRef:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px;border-radius:6px}
 .dsh-sp__todoRefText{flex:1;min-width:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsh-sp__todoRef:hover .dsh-sp__todoRefText{color:var(--dsh-sp-accent)}
-.dsh-sp__agentFlag{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;line-height:1.5;color:light-dark(#6a49c9,#a88fff);border:1px solid currentColor;border-radius:999px;padding:0 7px 0 6px}
+.dsh-sp__agentFlag{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;line-height:1.5;color:var(--dsw-alias-brand-text);border:1px solid currentColor;border-radius:999px;padding:0 7px 0 6px}
 .dsh-sp__history{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:10px}
 .dsh-sp__historyList{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-right:12px}
 .dsh-sp__historyBar{background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:10px;padding:8px 12px}
@@ -660,13 +704,14 @@ window.__ModuleLoader__.load({
 .dsh-sp__historyText[data-expanded="true"]{display:block;-webkit-line-clamp:unset}
 .dsh-sp__diff{margin-top:4px;max-height:260px;overflow:auto;border:1px solid var(--dsw-alias-border-l1);border-radius:6px;background:var(--dsw-alias-bg-layer-1);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.55;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l2) transparent}
 .dsh-sp__diffRow{padding:0 8px;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
-.dsh-sp__diffRow[data-kind="add"]{background:color-mix(in srgb,#2da44e 16%,transparent);color:var(--dsw-alias-label-primary)}
-.dsh-sp__diffRow[data-kind="del"]{background:color-mix(in srgb,#cf222e 16%,transparent);color:var(--dsw-alias-label-primary)}
+.dsh-sp__diffRow[data-kind="add"]{background:var(--dsw-alias-file-diff-added-bg);color:var(--dsw-alias-label-primary)}
+.dsh-sp__diffRow[data-kind="del"]{background:var(--dsw-alias-file-diff-deleted-bg);color:var(--dsw-alias-label-primary)}
 .dsh-sp__diffSkip{padding:1px 8px;font-size:12px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2);border-top:1px solid var(--dsw-alias-border-l1);border-bottom:1px solid var(--dsw-alias-border-l1)}
 .dsh-sp__mdTableWrap{margin:0 0 8px;overflow-x:auto}
 .dsh-sp__mdTable{border-collapse:collapse;font-size:12px;line-height:1.55}
 .dsh-sp__mdTable th,.dsh-sp__mdTable td{border:1px solid var(--dsw-alias-border-l1);padding:4px 8px;text-align:left;vertical-align:top;word-break:break-word}
 .dsh-sp__mdTable th{background:var(--dsw-alias-bg-layer-2);font-weight:600}
+    .dsh-sp__trailBadge{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base);font-size:10px;line-height:1;font-weight:600;box-sizing:border-box}
 `;
 
     // ---------------------------------------------------------------------
@@ -766,6 +811,25 @@ window.__ModuleLoader__.load({
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ confirm: true }),
+      });
+    }
+
+    /** Restore the store to one dated snapshot; the Host snapshots current state first. */
+    function restoreSnapshotRemote(name) {
+      return apiJson(`${API}/snapshots/restore`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+    }
+
+    /** Rename/remove one tag across all live notes in one Host mutation. */
+    function bulkTagRemote(op, tag, nextName) {
+      const body = op === 'rename' ? { op, tag, nextName } : { op, tag };
+      return apiJson(`${API}/tags/bulk`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
       });
     }
 
@@ -1936,7 +2000,9 @@ window.__ModuleLoader__.load({
     ];
     const SEARCH_SHORTCUTS = [
       { id: 'scratchpad.search', labelKey: 'shortcut.search', slot: 'search', code: 'KeyF', modifiers: ['primary', 'shift'], mac: '⌘⇧F', other: 'Ctrl+Shift+F', web: false, titleHint: true },
-      { id: 'scratchpad.search.alt', labelKey: 'shortcut.search', slot: 'search', code: 'KeyF', modifiers: ['primary', 'alt'], mac: '⌘⌥F', other: 'Ctrl+Alt+F', web: false },
+      // DSH core binds session.fork to primary+alt+KeyF on desktop; the
+      // fallback deliberately adds Shift so it can never claim the core combo.
+      { id: 'scratchpad.search.alt', labelKey: 'shortcut.search', slot: 'search', code: 'KeyF', modifiers: ['primary', 'alt', 'shift'], mac: '⌘⌥⇧F', other: 'Ctrl+Alt+Shift+F', web: false },
     ];
 
     function shortcutCandidates(variants, t, onRun) {
@@ -1963,6 +2029,35 @@ window.__ModuleLoader__.load({
           resolve: () => ({ status: 'handled', run: onRun }),
         },
       }));
+    }
+
+    /**
+     * Register one candidate per slot: the first that the host accepts. The
+     * remaining variants are fallbacks, not extra shortcuts; trying them after
+     * a success would put duplicate commands in the catalog and could claim a
+     * key combination that a later core module needs (see GitHub issue #2).
+     */
+    function registerShortcutGroups(register, candidates) {
+      const groups = new Map();
+      for (const candidate of candidates) {
+        if (!groups.has(candidate.slot)) groups.set(candidate.slot, []);
+        groups.get(candidate.slot).push(candidate);
+      }
+      const disposers = [];
+      const registered = [];
+      const failures = [];
+      for (const group of groups.values()) {
+        for (const candidate of group) {
+          try {
+            disposers.push(register(candidate.definition));
+            registered.push(candidate);
+            break;
+          } catch (error) {
+            failures.push({ candidate, error });
+          }
+        }
+      }
+      return { disposers, registered, failures };
     }
 
     // ---------------------------------------------------------------------
@@ -2112,9 +2207,18 @@ window.__ModuleLoader__.load({
       return { ...note, attachments: Array.isArray(note.attachments) ? [...note.attachments] : [] };
     }
 
+    function validInstant(ts) {
+      return Number.isFinite(ts) && ts > 0 && ts <= 8.64e15 ? ts : 0;
+    }
+
+    /** Safe ISO for a <time dateTime>; never throws on a bad stored timestamp. */
+    function isoTime(ts) {
+      return new Date(validInstant(ts)).toISOString();
+    }
+
     function formatTime(ts) {
       if (!ts) return '';
-      const date = new Date(ts);
+      const date = new Date(validInstant(ts));
       const now = new Date();
       const pad = (value) => String(value).padStart(2, '0');
       const clock = [pad(date.getHours()), pad(date.getMinutes())].join(':');
@@ -2667,7 +2771,7 @@ window.__ModuleLoader__.load({
         list.length > 1 ? h('button', {
           type: 'button',
           className: 'dsh-sp__textBtn',
-          'aria-label': t('lightbox.close'),
+          'aria-label': t('lightbox.previous'),
           title: '←',
           onClick: () => step(-1),
         }, '←') : null,
@@ -2676,6 +2780,7 @@ window.__ModuleLoader__.load({
         list.length > 1 ? h('button', {
           type: 'button',
           className: 'dsh-sp__textBtn',
+          'aria-label': t('lightbox.next'),
           title: '→',
           onClick: () => step(1),
         }, '→') : null,
@@ -2787,7 +2892,7 @@ window.__ModuleLoader__.load({
             'aria-label': t('panel.select'),
             onChange: () => onToggleSelect(note.id),
           }) : null,
-          h('time', { className: 'dsh-sp__noteTime', dateTime: new Date(note.updatedAt).toISOString() }, formatTime(note.updatedAt)),
+          h('time', { className: 'dsh-sp__noteTime', dateTime: isoTime(note.updatedAt) }, formatTime(note.updatedAt)),
           note.source === 'agent' ? h('span', { className: 'dsh-sp__agentFlag' }, h(SparkIcon, null), 'Agent') : null,
           note.pinned ? h('span', { className: 'dsh-sp__pinnedFlag' }, h(PinIcon, null), t('note.pinnedFlag')) : null,
           h('div', { className: 'dsh-sp__noteTools' },
@@ -2886,7 +2991,7 @@ window.__ModuleLoader__.load({
         && [...firstLine].length <= 60 && !/^(\s*([-*+]|\d+[.)])\s|\s*>|```)/.test(firstLine) ? firstLine : null;
       return h('article', { className: 'dsh-sp__note' },
         h('div', { className: 'dsh-sp__noteTop' },
-          h('time', { className: 'dsh-sp__noteTime', dateTime: new Date(note.archivedAt || 0).toISOString() }, formatTime(note.archivedAt || note.updatedAt)),
+          h('time', { className: 'dsh-sp__noteTime', dateTime: isoTime(note.archivedAt || 0) }, formatTime(note.archivedAt || note.updatedAt)),
           h('div', { className: 'dsh-sp__noteTools', style: { opacity: 1 } },
             h('button', {
               type: 'button',
@@ -2915,13 +3020,13 @@ window.__ModuleLoader__.load({
           note.tags.map((tag) => h(NoteTag, { key: tag, tag, terms, hint: t('tags.privateHint') }))) : null);
     }
 
-    function TrashCard({ note, confirming, t, onRestore, onDeleteForever }) {
+    function TrashCard({ note, confirming, t, onRestore, onDeleteForever, retentionDays = 7 }) {
       const preview = toPlainExcerpt(previewText(note.text)).trim();
-      const daysLeft = Math.max(1, Math.ceil(((note.deletedAt || 0) + TRASH_RETENTION_MS - Date.now()) / 86400000));
+      const daysLeft = Math.max(1, Math.ceil(((note.deletedAt || 0) + retentionDays * 86400000 - Date.now()) / 86400000));
       const meta = [formatTime(note.deletedAt), t('trash.expiresPrefix') + ' ' + daysLeft + ' ' + t('trash.expiresSuffix')].join(' · ');
       return h('article', { className: 'dsh-sp__note' },
         h('div', { className: 'dsh-sp__noteTop' },
-          h('time', { className: 'dsh-sp__noteTime', dateTime: new Date(note.deletedAt || 0).toISOString() }, meta),
+          h('time', { className: 'dsh-sp__noteTime', dateTime: isoTime(note.deletedAt || 0) }, meta),
           h('div', { className: 'dsh-sp__noteTools' },
             h('button', {
               type: 'button',
@@ -3010,6 +3115,12 @@ window.__ModuleLoader__.load({
       const [backupPurge, setBackupPurge] = useState(null);
       /** A purge is in flight; the dialog's buttons wait for it. */
       const [purging, setPurging] = useState(false);
+      /** Snapshot list for the restore dialog; null when closed. */
+      const [snapshotRestore, setSnapshotRestore] = useState(null);
+      /** A restore is in flight; dialog buttons wait for it. */
+      const [restoringSnapshot, setRestoringSnapshot] = useState(false);
+      /** Host tunables read at mount; defaults apply until /config answers. */
+      const [runtimeConfig, setRuntimeConfig] = useState(DEFAULT_RUNTIME_CONFIG);
       const [tagDraft, setTagDraft] = useState('');
       const [selectedTag, setSelectedTag] = useState('');
       /** Whether the editor shows the note's earlier versions. */
@@ -3034,6 +3145,8 @@ window.__ModuleLoader__.load({
       const pollFailRef = useRef(0);
       const pendingRef = useRef(null);
       const dirtyRef = useRef(false);
+      /** Serializes saves so two in-flight requests never share one stale baseUpdatedAt. */
+      const saveChainRef = useRef(Promise.resolve(true));
       const timerRef = useRef(0);
       const confirmTimerRef = useRef(0);
       const trashTimerRef = useRef(0);
@@ -3075,7 +3188,13 @@ window.__ModuleLoader__.load({
         });
       }, []);
 
-      const flush = useCallback(async (checkpoint) => {
+      const serializeSave = useCallback((task) => {
+        const next = saveChainRef.current.then(task, task);
+        saveChainRef.current = next.catch(() => false);
+        return next;
+      }, []);
+
+      const flushBody = useCallback(async (checkpoint) => {
         const note = pendingRef.current ?? (checkpoint === true ? editorRef.current : null);
         pendingRef.current = null;
         if (!note) return true;
@@ -3156,14 +3275,16 @@ window.__ModuleLoader__.load({
         }
       }, [applyToNotes]);
 
+      const flush = useCallback((checkpoint) => serializeSave(() => flushBody(checkpoint)), [flushBody, serializeSave]);
+
       const scheduleSave = useCallback((note) => {
         pendingRef.current = note;
         setSaveState('saving');
         window.clearTimeout(timerRef.current);
         timerRef.current = window.setTimeout(() => {
           void flush();
-        }, SAVE_DELAY);
-      }, [flush]);
+        }, runtimeConfig.saveDelayMs);
+      }, [flush, runtimeConfig.saveDelayMs]);
 
       // Initial load: migrate the browser-only store once, then read the Host.
       useEffect(() => {
@@ -3182,6 +3303,15 @@ window.__ModuleLoader__.load({
         (async () => {
           await migrateLegacyNotes();
           try {
+            let loadedConfig = DEFAULT_RUNTIME_CONFIG;
+            try {
+              const configBody = await apiJson(API + '/config');
+              if (configBody?.config && typeof configBody.config === 'object') {
+                loadedConfig = { ...DEFAULT_RUNTIME_CONFIG, ...configBody.config };
+              }
+            } catch {}
+            if (!alive) return;
+            setRuntimeConfig(loadedConfig);
             const snapshot = await fetchSnapshot();
             if (!alive) return;
             const sorted = sortNotes(snapshot.notes);
@@ -3279,14 +3409,14 @@ window.__ModuleLoader__.load({
             busy = false;
           }
         };
-        const interval = window.setInterval(refresh, POLL_DELAY);
+        const interval = window.setInterval(refresh, runtimeConfig.pollIntervalMs);
         window.addEventListener('focus', refresh);
         return () => {
           alive = false;
           window.clearInterval(interval);
           window.removeEventListener('focus', refresh);
         };
-      }, [ready, updateEditor, flush]);
+      }, [ready, updateEditor, flush, runtimeConfig.pollIntervalMs]);
 
       // Images the panel did not upload itself arrive without a thumbnail (see
       // backfillThumb). Make the missing ones once, as the upload path does,
@@ -3448,12 +3578,16 @@ window.__ModuleLoader__.load({
       const addFiles = useCallback(async (fileList) => {
         const files = Array.from(fileList || []);
         if (files.length === 0) return;
-        let current = editorRef.current;
-        if (!current.id) current = withId(current);
+        let start = editorRef.current;
+        if (!start.id) {
+          start = withId(start);
+          updateEditor(start);
+        }
+        const targetId = start.id;
         const rejected = [];
         const accepted = [];
         for (const file of files) {
-          if (file.size > MAX_ATTACHMENT_BYTES) {
+          if (file.size > runtimeConfig.maxAttachmentBytes) {
             rejected.push(file.name || 'attachment');
             continue;
           }
@@ -3485,15 +3619,24 @@ window.__ModuleLoader__.load({
             rejected.push(file.name || 'attachment');
           }
         }
+        let notice = rejected.length > 0 ? `${t('editor.rejected')} ${rejected.join(', ')}` : '';
         if (accepted.length > 0) {
-          current = { ...current, attachments: [...current.attachments, ...accepted], updatedAt: Date.now() };
-          dirtyRef.current = true;
-          updateEditor(current);
-          queueDraft(current);
-          scheduleSave(current);
+          // Re-read the editor after the awaits: the user may have typed or
+          // switched notes while the upload was in flight. Merging only into
+          // the same note keeps both the latest text and concurrent uploads.
+          const current = editorRef.current;
+          if (current.id !== targetId) {
+            notice = t('editor.uploadDiscarded');
+          } else {
+            const next = { ...current, attachments: [...current.attachments, ...accepted], updatedAt: Date.now() };
+            dirtyRef.current = true;
+            updateEditor(next);
+            queueDraft(next);
+            scheduleSave(next);
+          }
         }
-        setNotice(rejected.length > 0 ? `${t('editor.rejected')} ${rejected.join(', ')}` : '');
-      }, [scheduleSave, t, updateEditor]);
+        setNotice(notice);
+      }, [queueDraft, runtimeConfig.maxAttachmentBytes, scheduleSave, t, updateEditor]);
 
       const removeAttachment = useCallback((attachment) => {
         const current = editorRef.current;
@@ -3531,7 +3674,8 @@ window.__ModuleLoader__.load({
 
       const startDraft = useCallback(async () => {
         const saved = await flush(true);
-        if (saved) clearDraft();
+        if (!saved) return;
+        clearDraft();
         dirtyRef.current = false;
         setConflict(null);
         baseRef.current = 0;
@@ -3606,7 +3750,8 @@ window.__ModuleLoader__.load({
           return;
         }
         const saved = await flush(true);
-        if (saved) clearDraft();
+        if (!saved) return;
+        clearDraft();
         dirtyRef.current = false;
         setConflict(null);
         setHistoryOpen(false);
@@ -3626,30 +3771,48 @@ window.__ModuleLoader__.load({
 
       /** Overwrite the stored version with what is in the editor right now. */
       const resolveOverwrite = useCallback(() => {
-        const current = editorRef.current;
         setConflict(null);
-        if (!current.id) return;
-        const next = { ...current, updatedAt: Date.now() };
-        window.clearTimeout(timerRef.current);
-        pendingRef.current = null;
-        dirtyRef.current = true;
-        updateEditor(next);
-        setSaveState('saving');
-        void saveNoteRemote(next)
-          .then((body) => {
+        void serializeSave(async () => {
+          const current = editorRef.current;
+          if (!current.id) return;
+          const targetId = current.id;
+          const next = { ...current, updatedAt: Date.now() };
+          window.clearTimeout(timerRef.current);
+          pendingRef.current = null;
+          dirtyRef.current = true;
+          updateEditor(next);
+          setSaveState('saving');
+          try {
+            const body = await saveNoteRemote(next);
             applyToNotes(body.note);
             baseRef.current = body.note.updatedAt;
             revisionRef.current = Math.max(revisionRef.current, body.revision || 0);
-            dirtyRef.current = false;
-            window.clearTimeout(draftTimerRef.current);
-            clearDraft();
-            setSaveState('saved');
-          })
-          .catch((error) => {
+            const latest = editorRef.current;
+            const unchanged = latest.id === targetId
+              && latest.text === next.text
+              && latest.pinned === next.pinned
+              && latest.tags.length === next.tags.length
+              && latest.tags.every((tag, index) => tag === next.tags[index])
+              && latest.attachments.length === next.attachments.length;
+            if (unchanged) {
+              dirtyRef.current = false;
+              window.clearTimeout(draftTimerRef.current);
+              clearDraft();
+              updateEditor({ ...latest, updatedAt: body.note.updatedAt });
+              setSaveState('saved');
+            } else if (latest.id === targetId) {
+              // The user kept typing while the overwrite was in flight: the
+              // response is the new base, and the newer text still needs a save.
+              scheduleSave(latest);
+            } else {
+              setSaveState('saved');
+            }
+          } catch (error) {
             setSaveState('error');
             setNotice(error instanceof Error ? error.message : String(error));
-          });
-      }, [applyToNotes, updateEditor]);
+          }
+        });
+      }, [applyToNotes, scheduleSave, serializeSave, updateEditor]);
 
       /** Drop the local edits and take over the version the Host handed back. */
       const resolveAdopt = useCallback(() => {
@@ -3667,34 +3830,41 @@ window.__ModuleLoader__.load({
       }, [conflict, updateEditor]);
 
       const togglePin = useCallback((note) => {
-        const next = { ...note, pinned: !note.pinned };
-        setNotes((previous) => sortNotes(previous.map((item) => (item.id === note.id ? next : item))));
-        if (editorRef.current.id === note.id) updateEditor({ ...editorRef.current, pinned: next.pinned });
-        // A pin flip rewrites the whole note, so save it against the version it
-        // was read from; on a race, rebase onto the stored version and retry,
-        // so pinning never clobbers text changed elsewhere.
-        const attempt = async (target, triesLeft) => {
-          try {
-            const body = await saveNoteRemote({ ...target, pinned: !target.pinned }, target.updatedAt);
-            applyToNotes(body.note);
-            revisionRef.current = Math.max(revisionRef.current, body.revision || 0);
-            if (editorRef.current.id === target.id) {
-              updateEditor({ ...editorRef.current, pinned: body.note.pinned });
-              baseRef.current = body.note.updatedAt;
-            }
-            setSaveState('saved');
-          } catch (error) {
-            const stored = error?.status === 409 ? error.body?.note : null;
-            if (stored && triesLeft > 0) {
-              await attempt(stored, triesLeft - 1);
-              return;
-            }
-            setSaveState('error');
-            setNotice(error instanceof Error ? error.message : String(error));
+        void serializeSave(async () => {
+          const active = editorRef.current.id === note.id;
+          if (active) {
+            const saved = await flushBody(true);
+            if (!saved) return;
           }
-        };
-        void attempt(note, 2);
-      }, [applyToNotes, updateEditor]);
+          const start = active ? { ...editorRef.current, updatedAt: baseRef.current } : note;
+          // A pin flip rewrites the whole note, so save it against the version
+          // it was read from; on a race, rebase onto the stored version and
+          // retry, so pinning never clobbers text changed elsewhere.
+          const attempt = async (target, triesLeft) => {
+            try {
+              const body = await saveNoteRemote({ ...target, pinned: !target.pinned, updatedAt: Date.now() }, target.updatedAt);
+              applyToNotes(body.note);
+              revisionRef.current = Math.max(revisionRef.current, body.revision || 0);
+              if (editorRef.current.id === target.id) {
+                const merged = { ...editorRef.current, pinned: body.note.pinned };
+                if (!dirtyRef.current) merged.updatedAt = body.note.updatedAt;
+                updateEditor(merged);
+                baseRef.current = body.note.updatedAt;
+              }
+              setSaveState('saved');
+            } catch (error) {
+              const stored = error?.status === 409 ? error.body?.note : null;
+              if (stored && triesLeft > 0) {
+                await attempt(stored, triesLeft - 1);
+                return;
+              }
+              setSaveState('error');
+              setNotice(error instanceof Error ? error.message : String(error));
+            }
+          };
+          await attempt(start, 2);
+        });
+      }, [applyToNotes, flushBody, serializeSave, updateEditor]);
 
       const requestDelete = useCallback((note) => {
         if (confirmId !== note.id) {
@@ -3784,36 +3954,46 @@ window.__ModuleLoader__.load({
        * then resyncs from an authoritative snapshot so all three lists agree.
        */
       const toggleArchive = useCallback((note) => {
-        const attempt = async (target, triesLeft) => {
-          try {
-            const next = target.archivedAt ? 0 : Date.now();
-            const body = await saveNoteRemote(Object.assign({}, target, { archivedAt: next }), target.updatedAt);
-            revisionRef.current = Math.max(revisionRef.current, body.revision || 0);
-            const snapshot = await fetchSnapshot();
-            setNotes(sortNotes(snapshot.notes));
-            setTrashed(sortByDeleted(snapshot.trashed || []));
-            setArchived(sortByArchived(snapshot.archived || []));
-            revisionRef.current = Math.max(revisionRef.current, snapshot.revision || 0);
-            if (editorRef.current.id === target.id) {
-              dirtyRef.current = false;
-              setConflict(null);
-              baseRef.current = 0;
-              updateEditor(emptyEditor());
-              setSaveState('idle');
-            }
-            setSaveState('saved');
-          } catch (error) {
-            const storedNote = error?.status === 409 ? error.body?.note : null;
-            if (storedNote && triesLeft > 0) {
-              await attempt(storedNote, triesLeft - 1);
-              return;
-            }
-            setSaveState('error');
-            setNotice(error instanceof Error ? error.message : String(error));
+        void serializeSave(async () => {
+          const active = editorRef.current.id === note.id;
+          if (active) {
+            const saved = await flushBody(true);
+            if (!saved) return;
           }
-        };
-        void attempt(note, 2);
-      }, [updateEditor]);
+          const start = active ? { ...editorRef.current, updatedAt: baseRef.current } : note;
+          const attempt = async (target, triesLeft) => {
+            try {
+              const next = target.archivedAt ? 0 : Date.now();
+              const body = await saveNoteRemote(Object.assign({}, target, { archivedAt: next, updatedAt: Date.now() }), target.updatedAt);
+              revisionRef.current = Math.max(revisionRef.current, body.revision || 0);
+              const snapshot = await fetchSnapshot();
+              setNotes(sortNotes(snapshot.notes));
+              setTrashed(sortByDeleted(snapshot.trashed || []));
+              setArchived(sortByArchived(snapshot.archived || []));
+              revisionRef.current = Math.max(revisionRef.current, snapshot.revision || 0);
+              if (editorRef.current.id === target.id) {
+                window.clearTimeout(timerRef.current);
+                pendingRef.current = null;
+                dirtyRef.current = false;
+                setConflict(null);
+                baseRef.current = 0;
+                updateEditor(emptyEditor());
+                setSaveState('idle');
+              }
+              setSaveState('saved');
+            } catch (error) {
+              const storedNote = error?.status === 409 ? error.body?.note : null;
+              if (storedNote && triesLeft > 0) {
+                await attempt(storedNote, triesLeft - 1);
+                return;
+              }
+              setSaveState('error');
+              setNotice(error instanceof Error ? error.message : String(error));
+            }
+          };
+          await attempt(start, 2);
+        });
+      }, [flushBody, serializeSave, updateEditor]);
 
       const deleteArchived = useCallback((note) => {
         void (async () => {
@@ -3897,6 +4077,52 @@ window.__ModuleLoader__.load({
           setPurging(false);
         }
       }, [t]);
+
+      /** Open the restore dialog with the available snapshots. */
+      const askRestoreSnapshot = useCallback(() => {
+        setMenuOpen(false);
+        void (async () => {
+          try {
+            const info = await snapshotCountRemote();
+            setSnapshotRestore(Array.isArray(info.snapshots) ? info.snapshots : []);
+          } catch (error) {
+            setNotice(error instanceof Error ? error.message : String(error));
+          }
+        })();
+      }, []);
+
+      /** Restore a chosen snapshot after saving any pending editor changes. */
+      const confirmRestoreSnapshot = useCallback(async (name) => {
+        setRestoringSnapshot(true);
+        try {
+          const saved = await flushBody(true);
+          if (!saved) return;
+          await restoreSnapshotRemote(name);
+          const snapshot = await fetchSnapshot();
+          setNotes(sortNotes(snapshot.notes));
+          setTrashed(sortByDeleted(snapshot.trashed || []));
+          setArchived(sortByArchived(snapshot.archived || []));
+          revisionRef.current = snapshot.revision;
+          const current = editorRef.current;
+          const fresh = current.id ? snapshot.notes.find((note) => note.id === current.id) : undefined;
+          if (fresh && !dirtyRef.current) {
+            updateEditor(copyOf(fresh));
+            baseRef.current = fresh.updatedAt;
+            setSaveState('saved');
+          } else if (!fresh && current.id && !dirtyRef.current) {
+            baseRef.current = 0;
+            dirtyRef.current = false;
+            setConflict(null);
+            updateEditor(emptyEditor());
+          }
+          setSnapshotRestore(null);
+          setNotice(t('data.restoreSnapshotRestored'));
+        } catch (error) {
+          setNotice(`${t('data.restoreSnapshotFailed')}: ${error instanceof Error ? error.message : String(error)}`);
+        } finally {
+          setRestoringSnapshot(false);
+        }
+      }, [flushBody, t, updateEditor]);
 
       // The panel claims every drop except plain text aimed at a text field
       // (the browser inserts that itself). A dropped link must never be left
@@ -4200,7 +4426,9 @@ window.__ModuleLoader__.load({
       /** Save an attachment into a new note and open it in the composer. */
       const saveAttachmentAsNote = useCallback((attachment) => {
         if (!attachment) return;
-        void (async () => {
+        void serializeSave(async () => {
+          const saved = await flushBody(true);
+          if (!saved) return;
           try {
             const now = Date.now();
             const note = {
@@ -4215,6 +4443,12 @@ window.__ModuleLoader__.load({
             const body = await saveNoteRemote(note);
             applyToNotes(body.note);
             revisionRef.current = Math.max(revisionRef.current, body.revision || 0);
+            window.clearTimeout(timerRef.current);
+            pendingRef.current = null;
+            window.clearTimeout(draftTimerRef.current);
+            clearDraft();
+            dirtyRef.current = false;
+            setConflict(null);
             setPreview(null);
             updateEditor(copyOf(body.note));
             baseRef.current = body.note.updatedAt;
@@ -4223,8 +4457,8 @@ window.__ModuleLoader__.load({
           } catch (error) {
             setNotice(error instanceof Error ? error.message : String(error));
           }
-        })();
-      }, [applyToNotes, updateEditor]);
+        });
+      }, [applyToNotes, flushBody, serializeSave, updateEditor]);
 
       /** Open the preview overlay, remembering siblings for ←/→ navigation. */
       const openPreview = useCallback((attachment, list) => {
@@ -4407,9 +4641,11 @@ window.__ModuleLoader__.load({
           // worse than one that was refused.
           const leftOut = Number(result.skipped) || 0;
           const keptTrash = Number(result.skippedTrashed) || 0;
+          const missing = Number(result.missingAttachments) || 0;
           setNotice(t('data.imported')
             + (leftOut > 0 ? ' · ' + t('data.importSkipped') + ' ' + leftOut : '')
-            + (keptTrash > 0 ? ' · ' + t('data.importTrashedKept') + ' ' + keptTrash : ''));
+            + (keptTrash > 0 ? ' · ' + t('data.importTrashedKept') + ' ' + keptTrash : '')
+            + (missing > 0 ? ' · ' + t('data.importMissing') + ' ' + missing : ''));
         } catch (error) {
           setNotice(`${t('data.importFailed')}: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
@@ -4428,34 +4664,28 @@ window.__ModuleLoader__.load({
     const targets = [...notes, ...archived].filter((item) => item.tags.includes(tag));
         if (targets.length === 0) return;
         void (async () => {
-          let failed = 0;
-          for (const target of targets) {
-            let current = target;
-            for (let tries = 2; tries >= 0; tries -= 1) {
-              try {
-                const next = copyOf(current);
-                next.tags = next.tags.filter((item) => item !== tag);
-                next.updatedAt = Date.now();
-                const body = await saveNoteRemote(next, current.updatedAt);
-                applyToNotes(body.note);
-                revisionRef.current = Math.max(revisionRef.current, body.revision || 0);
-                if (editorRef.current.id === current.id && !dirtyRef.current) {
-                  updateEditor(copyOf(body.note));
-                  baseRef.current = body.note.updatedAt;
-                }
-                break;
-              } catch (error) {
-                const storedNote = error?.status === 409 ? error.body?.note : null;
-                if (storedNote && tries > 0) { current = storedNote; continue; }
-                failed += 1;
-                break;
+          try {
+            const result = await bulkTagRemote('remove', tag);
+            const snapshot = await fetchSnapshot();
+            setNotes(sortNotes(snapshot.notes));
+            setTrashed(sortByDeleted(snapshot.trashed || []));
+            setArchived(sortByArchived(snapshot.archived || []));
+            revisionRef.current = snapshot.revision;
+            const current = editorRef.current;
+            if (current.id && !dirtyRef.current) {
+              const fresh = snapshot.notes.find((note) => note.id === current.id);
+              if (fresh) {
+                updateEditor(copyOf(fresh));
+                baseRef.current = fresh.updatedAt;
               }
             }
+            setNotice(t('tags.deletedEverywhere') + ' ' + tag);
+            if (selectedTag === tag) setSelectedTag('');
+          } catch (error) {
+            setNotice(t('tags.deleteFailed') + ': ' + (error instanceof Error ? error.message : String(error)));
           }
-          setNotice(failed > 0 ? t('tags.deleteFailed') + ' ×' + failed : t('tags.deletedEverywhere') + ' ' + tag);
-          if (selectedTag === tag) setSelectedTag('');
         })();
-      }, [notes, archived, applyToNotes, updateEditor, t, selectedTag]);
+      }, [notes, archived, updateEditor, t, selectedTag]);
 
       /** Rename a tag on every note that carries it (409s rebase and retry). */
       const renameTagEverywhere = useCallback((tag, nextName) => {
@@ -4465,42 +4695,33 @@ window.__ModuleLoader__.load({
         if (isPrivateTag(tag) || target === '' || target.toLowerCase() === tag.toLowerCase()) return;
         const targets = [...notes, ...archived].filter((item) => item.tags.includes(tag));
         if (targets.length === 0) return;
+        if (isPrivateTag(target)) {
+          setNotice(t('note.privateFull'));
+          return;
+        }
         void (async () => {
-          let failed = 0;
-          let renamed = 0;
-          for (const targetNote of targets) {
-            let current = targetNote;
-            for (let tries = 2; tries >= 0; tries -= 1) {
-              try {
-                const next = copyOf(current);
-                const exists = next.tags.some((item) => item.toLowerCase() === target.toLowerCase());
-                next.tags = exists
-                  ? next.tags.filter((item) => item !== tag)
-                  : next.tags.map((item) => (item === tag ? target : item));
-                next.updatedAt = Date.now();
-                const body = await saveNoteRemote(next, current.updatedAt);
-                applyToNotes(body.note);
-                revisionRef.current = Math.max(revisionRef.current, body.revision || 0);
-                if (editorRef.current.id === current.id && !dirtyRef.current) {
-                  updateEditor(copyOf(body.note));
-                  baseRef.current = body.note.updatedAt;
-                }
-                renamed += 1;
-                break;
-              } catch (error) {
-                const storedNote = error?.status === 409 ? error.body?.note : null;
-                if (storedNote && tries > 0) { current = storedNote; continue; }
-                failed += 1;
-                break;
+          try {
+            const result = await bulkTagRemote('rename', tag, target);
+            const snapshot = await fetchSnapshot();
+            setNotes(sortNotes(snapshot.notes));
+            setTrashed(sortByDeleted(snapshot.trashed || []));
+            setArchived(sortByArchived(snapshot.archived || []));
+            revisionRef.current = snapshot.revision;
+            const current = editorRef.current;
+            if (current.id && !dirtyRef.current) {
+              const fresh = snapshot.notes.find((note) => note.id === current.id);
+              if (fresh) {
+                updateEditor(copyOf(fresh));
+                baseRef.current = fresh.updatedAt;
               }
             }
+            setNotice(t('tags.renamed') + ' ' + tag + ' → ' + target + ' · ' + (Number(result.changed) || 0));
+            if (selectedTag === tag) setSelectedTag(target);
+          } catch (error) {
+            setNotice(t('tags.renameFailed') + ': ' + (error instanceof Error ? error.message : String(error)));
           }
-          setNotice(failed > 0
-            ? t('tags.renameFailed') + ' ×' + failed
-            : t('tags.renamed') + ' ' + tag + ' → ' + target + ' · ' + renamed);
-          if (selectedTag === tag) setSelectedTag(target);
         })();
-      }, [notes, archived, applyToNotes, updateEditor, t, selectedTag]);
+      }, [notes, archived, updateEditor, t, selectedTag]);
 
       const allTags = useMemo(() => {
         const counts = new Map();
@@ -4516,11 +4737,23 @@ window.__ModuleLoader__.load({
 
       /** Parsed search box: match terms (quoted phrases stay atomic) + time window. */
       const parsedQuery = useMemo(() => parseQuery(query), [query]);
-      const termsMatch = useCallback((text, tags, names) => {
+      // Fold a note's full text once per note object; each keystroke reuses it
+      // instead of NFKC-normalizing megabytes of text per search term.
+      const foldedTextCacheRef = useRef(new WeakMap());
+      const foldNoteText = useCallback((note) => {
+        let folded = foldedTextCacheRef.current.get(note);
+        if (folded === undefined) {
+          folded = foldText(note.text);
+          foldedTextCacheRef.current.set(note, folded);
+        }
+        return folded;
+      }, []);
+      const termsMatch = useCallback((text, tags, names, foldedText) => {
         if (parsedQuery.terms.length === 0) return true;
+        const haystack = foldedText !== undefined ? foldedText : foldText(text);
         return parsedQuery.terms.every((term) => {
           const probe = foldText(term);
-          return foldText(text).includes(probe)
+          return haystack.includes(probe)
             || (tags || []).some((tag) => foldText(tag).includes(probe))
             || (names || []).some((name) => foldText(name).includes(probe));
         });
@@ -4534,13 +4767,14 @@ window.__ModuleLoader__.load({
           note.text,
           note.tags,
           note.attachments.map((attachment) => attachment.name),
-        )), [notes, parsedQuery, selectedTag, termsMatch]);
+          foldNoteText(note),
+        )), [notes, parsedQuery, selectedTag, termsMatch, foldNoteText]);
 
       /** Archive entries matching the search box (text/tags only). */
       const archiveFiltered = useMemo(() => archived
         .filter((note) => (parsedQuery.after === 0 || note.updatedAt >= parsedQuery.after)
           && (parsedQuery.before === 0 || note.updatedAt <= parsedQuery.before))
-        .filter((note) => termsMatch(note.text, note.tags)), [archived, parsedQuery, termsMatch]);
+        .filter((note) => termsMatch(note.text, note.tags, undefined, foldNoteText(note))), [archived, parsedQuery, termsMatch, foldNoteText]);
 
       /** Total attachment bytes across all lists (rough disk-usage signal). */
       const attachmentBytes = useMemo(() => [...notes, ...archived, ...trashed].reduce(
@@ -4586,11 +4820,12 @@ window.__ModuleLoader__.load({
       // Esc dismisses the import and purge dialogs, leaves the history view,
       // and returns from archive/todos/trash to the main notes list.
       useEffect(() => {
-        if (!importPreview && !backupPurge && !historyOpen && listView === 'notes') return undefined;
+        if (!importPreview && !backupPurge && !snapshotRestore && !historyOpen && listView === 'notes') return undefined;
         const onKeyDown = (event) => {
           if (event.key !== 'Escape') return;
           if (importPreview) setImportPreview(null);
           else if (backupPurge) setBackupPurge(null);
+          else if (snapshotRestore) setSnapshotRestore(null);
           else if (historyOpen) setHistoryOpen(false);
           else if (listView !== 'notes') setListView('notes');
           else if (query !== '' && document.activeElement === searchInputRef.current) {
@@ -4600,7 +4835,7 @@ window.__ModuleLoader__.load({
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-      }, [backupPurge, importPreview, historyOpen, listView, query]);
+      }, [backupPurge, importPreview, snapshotRestore, historyOpen, listView, query]);
 
       // ↑/↓ walk the feed, ↵ opens, Esc dismisses. Typing surfaces keep their
       // keys; the search box hands off with ↓/↑ without leaving the box.
@@ -4700,8 +4935,8 @@ window.__ModuleLoader__.load({
         return archived
           .filter((note) => (parsedQuery.after === 0 || note.updatedAt >= parsedQuery.after)
             && (parsedQuery.before === 0 || note.updatedAt <= parsedQuery.before))
-          .filter((note) => termsMatch(note.text, note.tags));
-      }, [archived, parsedQuery, termsMatch]);
+          .filter((note) => termsMatch(note.text, note.tags, undefined, foldNoteText(note)));
+      }, [archived, parsedQuery, termsMatch, foldNoteText]);
 
       const statusLabel = (() => {
         if (saveState === 'saving') return t('editor.saving');
@@ -4858,7 +5093,7 @@ window.__ModuleLoader__.load({
                 const diffOpen = diffHistory === key;
                 return h('div', { key, className: 'dsh-sp__historyItem' },
                   h('div', { className: 'dsh-sp__historyMeta' },
-                    h('time', { dateTime: new Date(entry.updatedAt).toISOString() }, formatTime(entry.updatedAt)),
+                    h('time', { dateTime: isoTime(entry.updatedAt) }, formatTime(entry.updatedAt)),
                     h('div', { className: 'dsh-sp__historyActions' },
                       h('button', {
                         type: 'button',
@@ -5014,12 +5249,12 @@ window.__ModuleLoader__.load({
         }));
 
       const aboutCard = h('div', { className: 'dsh-sp__about' },
-        h('div', { className: 'dsh-sp__aboutRow' },
-          h('kbd', { className: 'dsh-sp__kbd' }, hint || '⌘⇧S'), h('span', null, t('shortcut.openShort'))),
-        h('div', { className: 'dsh-sp__aboutRow' },
-          h('kbd', { className: 'dsh-sp__kbd' }, newKbd || '⌘⇧N'), h('span', null, t('shortcut.newShort'))),
-        h('div', { className: 'dsh-sp__aboutRow' },
-          h('kbd', { className: 'dsh-sp__kbd' }, searchKbd || '⌘⇧F'), h('span', null, t('shortcut.searchShort'))),
+        hint ? h('div', { className: 'dsh-sp__aboutRow' },
+          h('kbd', { className: 'dsh-sp__kbd' }, hint), h('span', null, t('shortcut.openShort'))) : null,
+        newKbd ? h('div', { className: 'dsh-sp__aboutRow' },
+          h('kbd', { className: 'dsh-sp__kbd' }, newKbd), h('span', null, t('shortcut.newShort'))) : null,
+        searchKbd ? h('div', { className: 'dsh-sp__aboutRow' },
+          h('kbd', { className: 'dsh-sp__kbd' }, searchKbd), h('span', null, t('shortcut.searchShort'))) : null,
         h('div', { className: 'dsh-sp__aboutRow' },
           h('kbd', { className: 'dsh-sp__kbd' }, isMacPlatform() ? '⌘↵' : 'Ctrl+↵'), h('span', null, t('editor.jot'))),
         h('div', { className: 'dsh-sp__aboutRow' },
@@ -5031,6 +5266,7 @@ window.__ModuleLoader__.load({
       const feedChildren = [
         loadError ? h('div', { className: 'dsh-sp__notice', role: 'alert' },
           t('panel.loadError') + (loadErrorMessage ? ' (' + loadErrorMessage + ')' : '')) : null,
+        offline ? h('div', { className: 'dsh-sp__notice', role: 'status' }, t('panel.offline')) : null,
       ];
       if (!ready) {
         feedChildren.push(h('div', { className: 'dsh-sp__empty' }, t('panel.loading')));
@@ -5089,6 +5325,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', role: 'menuitem', className: 'dsh-sp__menuItem', title: t('data.exportHint'), onClick: () => { setMenuOpen(false); exportAll(); } }, t('data.exportAll')),
             h('button', { type: 'button', role: 'menuitem', className: 'dsh-sp__menuItem', disabled: importing, title: t('data.importHint'), onClick: () => { setMenuOpen(false); importInputRef.current?.click(); } }, importing ? t('data.importing') : t('data.import')),
             h('button', { type: 'button', role: 'menuitem', className: 'dsh-sp__menuItem', title: t('data.exportMdHint'), onClick: () => { setMenuOpen(false); exportMarkdown(); } }, t('data.exportMd')),
+            h('button', { type: 'button', role: 'menuitem', className: 'dsh-sp__menuItem', disabled: importing || restoringSnapshot, title: t('data.restoreSnapshotTitle'), onClick: () => askRestoreSnapshot() }, t('data.restoreSnapshot')),
             h('button', { type: 'button', role: 'menuitem', className: 'dsh-sp__menuItem', disabled: importing, title: t('data.clearBackupsHint'), onClick: () => askClearBackups() }, t('data.clearBackups'))) : null)));
         feedChildren.push(h('div', { className: 'dsh-sp__listHeader' },
           h('span', null, trashView ? t('trash.title') : todoView ? t('todos.title') : archiveView ? t('archive.title') : t('panel.listTitle')),
@@ -5261,6 +5498,7 @@ window.__ModuleLoader__.load({
               onRestore: restoreNote,
               onDeleteForever: requestDeleteForever,
               confirming: confirmForeverId === note.id,
+              retentionDays: runtimeConfig.trashRetentionDays,
             }))));
         } else if (todoView) {
           const groups = todoGroups
@@ -5278,7 +5516,7 @@ window.__ModuleLoader__.load({
               onClick: () => { void openNote(group.note); },
             },
             h('span', { className: 'dsh-sp__todoRefText' }, excerptOf(group.note) || t('note.untitled')),
-            h('time', { className: 'dsh-sp__noteTime', dateTime: new Date(group.note.updatedAt).toISOString() }, formatTime(group.note.updatedAt))),
+            h('time', { className: 'dsh-sp__noteTime', dateTime: isoTime(group.note.updatedAt) }, formatTime(group.note.updatedAt))),
             group[part].map((task) => h('div', { key: task.lineIndex, className: 'dsh-sp__mdTask' },
               h('input', {
                 type: 'checkbox',
@@ -5499,7 +5737,97 @@ window.__ModuleLoader__.load({
               disabled: purging || backupPurge.count === 0,
               onClick: () => { void confirmClearBackups(); },
             }, t('data.clearBackupsConfirm')))) : null,
+          snapshotRestore ? h('div', {
+            className: 'dsh-sp__modal',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': t('data.restoreSnapshotTitle'),
+          },
+          h('div', { className: 'dsh-sp__modalTitle' }, t('data.restoreSnapshotTitle')),
+          h('div', { className: 'dsh-sp__modalNote' }, t('data.restoreSnapshotNote')),
+          snapshotRestore.length === 0
+            ? h('div', { className: 'dsh-sp__modalRow' }, t('data.restoreSnapshotEmpty'))
+            : snapshotRestore.map((item) => h('div', { key: item.name, className: 'dsh-sp__modalRow' },
+              h('span', null, item.name + ' · ' + item.notes + ' ' + t('data.snapshotCounts')
+                + (item.archived > 0 ? ' · ' + item.archived + ' ' + t('data.snapshotArchived') : '')
+                + (item.trashed > 0 ? ' · ' + item.trashed + ' ' + t('data.snapshotTrashed') : '')),
+              h('span', { className: 'dsh-sp__barSpacer' }),
+              h('button', {
+                type: 'button',
+                className: 'dsh-sp__textBtn',
+                disabled: restoringSnapshot,
+                onClick: () => { void confirmRestoreSnapshot(item.name); },
+              }, t('data.restoreSnapshotConfirm')))),
+          h('div', { className: 'dsh-sp__bar' },
+            h('span', { className: 'dsh-sp__barSpacer' }),
+            h('button', {
+              type: 'button',
+              className: 'dsh-sp__textBtn',
+              disabled: restoringSnapshot,
+              autoFocus: true,
+              onClick: () => setSnapshotRestore(null),
+            }, t('data.clearBackupsCancel')))) : null,
           notice ? h('div', { className: 'dsh-sp__toast', role: 'status', title: t('panel.dismissToast'), onClick: () => setNotice('') }, notice) : null));
+    }
+
+    /** Chat selection action: save the selected text as a new note. */
+    function SelectionSaveAction({ readText, clearSelection, dismiss, t }) {
+      const [state, setState] = useState('idle');
+      const timerRef = useRef(0);
+      useEffect(() => () => window.clearTimeout(timerRef.current), []);
+      const save = async () => {
+        if (state === 'saving' || state === 'saved') return;
+        const text = typeof readText === 'function' ? readText() : null;
+        if (typeof text !== 'string' || text.trim() === '') return;
+        setState('saving');
+        try {
+          const now = Date.now();
+          await apiJson(`${API}/notes`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ note: { id: newId(), text: text.trim(), tags: [], pinned: false, createdAt: now, updatedAt: now, attachments: [] } }),
+          });
+          setState('saved');
+          clearSelection?.();
+          timerRef.current = window.setTimeout(() => { dismiss?.(); }, 900);
+        } catch {
+          setState('failed');
+          timerRef.current = window.setTimeout(() => setState('idle'), 2500);
+        }
+      };
+      const label = state === 'saving' ? t('selection.saving')
+        : state === 'saved' ? t('selection.saved')
+          : state === 'failed' ? t('selection.failed') : t('selection.save');
+      return h('button', {
+        type: 'button',
+        className: 'dsh-sp__textBtn',
+        disabled: state === 'saving' || state === 'saved',
+        onClick: () => { void save(); },
+      }, label);
+    }
+
+    /** Sidebar panel-row trailing content: open to-do count, non-interactive. */
+    function SidebarTodoBadge({ t }) {
+      const [count, setCount] = useState(0);
+      useEffect(() => {
+        let alive = true;
+        const refresh = async () => {
+          try {
+            const body = await apiJson(API + '/summary');
+            if (alive) setCount(Number(body.openTasks) || 0);
+          } catch {}
+        };
+        void refresh();
+        const timer = window.setInterval(refresh, 30000);
+        window.addEventListener('focus', refresh);
+        return () => {
+          alive = false;
+          window.clearInterval(timer);
+          window.removeEventListener('focus', refresh);
+        };
+      }, []);
+      if (count <= 0) return null;
+      return h('span', { className: 'dsh-sp__trailBadge', title: t('sidebar.openTodos') + ' ' + count }, count > 99 ? '99+' : String(count));
     }
 
     return {
@@ -5540,6 +5868,24 @@ window.__ModuleLoader__.load({
           }),
         }, PanelPage));
 
+        // DSH 0.4.1 integration: save selected chat text as a note, and show
+        // the open to-do count at the end of the Scratchpad sidebar row.
+        ctx.slots.inject('conversation.chat.selection-actions', () => ctx.slots.register({
+          name: 'conversation.chat.selection-actions',
+          id: 'scratchpad-save-selection',
+          order: 20,
+          locale: NS,
+          inject: () => ({ t }),
+        }, SelectionSaveAction));
+
+        ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register({
+          name: 'sidebar.panellist.trailing',
+          id: PANEL_ID,
+          order: -1,
+          locale: NS,
+          inject: () => ({ t }),
+        }, SidebarTodoBadge));
+
         // The panel cannot reach the composer directly; this session seat places
         // the text the panel queued before switching panels.
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
@@ -5573,21 +5919,18 @@ window.__ModuleLoader__.load({
                 ...shortcutCandidates(NEW_SHORTCUTS, t, startNew),
                 ...shortcutCandidates(SEARCH_SHORTCUTS, t, focusSearch),
               ];
-              const disposers = [];
-              for (const candidate of candidates) {
-                try {
-                  disposers.push(shortcuts.register(candidate.definition));
-                  if (candidate.titleHint) activeShortcutHints[candidate.slot] = candidate.hint;
-                } catch (error) {
-                  scoped.logger?.warn?.('scratchpad: shortcut ' + candidate.definition.id + ' unavailable: ' + (error instanceof Error ? error.message : String(error)));
-                }
+              const result = registerShortcutGroups((definition) => shortcuts.register(definition), candidates);
+              for (const failure of result.failures) {
+                scoped.logger?.warn?.('scratchpad: shortcut ' + failure.candidate.definition.id + ' unavailable: ' + (failure.error instanceof Error ? failure.error.message : String(failure.error)));
               }
+              for (const candidate of result.registered) activeShortcutHints[candidate.slot] = candidate.hint;
               return () => {
-                for (const dispose of disposers) {
+                for (const dispose of result.disposers) {
                   try {
                     dispose();
                   } catch {}
                 }
+                for (const candidate of result.registered) activeShortcutHints[candidate.slot] = '';
               };
             }, 'scratchpad: shortcuts');
           } catch (error) {

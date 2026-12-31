@@ -14,7 +14,7 @@ import { apply } from '../index.js';
  * second host process on a shared store — web and desktop opened together.
  * Clean up the guest first, then the owner.
  */
-export async function createHarness(dir = null) {
+export async function createHarness(dir = null, pluginConfig = undefined) {
   const root = dir ?? await mkdtemp(join(os.tmpdir(), 'dsh-scratchpad-test-'));
   const routes = new Map();
   const tools = [];
@@ -88,7 +88,7 @@ export async function createHarness(dir = null) {
   const startGeneration = () => {
     const disposers = [];
     generations.push(disposers);
-    apply(makeContext(disposers));
+    apply(makeContext(disposers), pluginConfig);
   };
 
   startGeneration();
@@ -119,10 +119,18 @@ export async function createHarness(dir = null) {
     return { status: response.status, headers: response.headers, body, buffer };
   };
 
-  const runTool = (name, args = {}, options = {}) => {
+  const runToolRaw = (name, args = {}, options = {}) => {
     const definition = tools.find((tool) => tool.name === name);
     if (definition === undefined) throw new Error(`missing tool ${name}`);
     return definition.execute(args, { signal: options.signal ?? new AbortController().signal });
+  };
+
+  const runTool = async (name, args = {}, options = {}) => {
+    const definition = tools.find((tool) => tool.name === name);
+    if (definition === undefined) throw new Error(`missing tool ${name}`);
+    const value = await runToolRaw(name, args, options);
+    const blocks = definition.output.render(args, value);
+    return blocks.map((block) => block.text ?? '').join('');
   };
 
   return {
@@ -133,6 +141,7 @@ export async function createHarness(dir = null) {
     watchdogs,
     request,
     runTool,
+    runToolRaw,
     /**
      * Load a new plugin generation. By default the previous generation is
      * disposed first (its effect cleanups unregister routes), as on a normal

@@ -96,17 +96,18 @@ try {
 
   // A stale lock is broken — by one waiter at a time. While another breaker
   // holds the breaking lock, the stale lock stays: removing it now could take
-  // the lock that breaker is about to create for itself. The waiter times out
-  // and proceeds unlocked, as for any lock that stays busy.
+  // the lock that breaker is about to create for itself. The waiter refuses
+  // the write when its timeout expires instead of proceeding unlocked.
   {
     const { withNotesLock } = build(lockFile, { timeoutMs: 300 });
     await writeFile(lockFile, '99999');
     const stale = new Date(Date.now() - 60000);
     await utimes(lockFile, stale, stale);
     await writeFile(breakFile, '');
-    let held = null;
-    await withNotesLock(async (locked) => { held = locked; });
-    assert(held === false, 'with another breaker at work the waiter times out unlocked');
+    let taskRan = false;
+    const failure = await withNotesLock(async () => { taskRan = true; }).catch((error) => error);
+    assert(failure instanceof Error && failure.message.includes('busy'), 'with another breaker at work the waiter fails closed as busy');
+    assert(taskRan === false, 'the mutation does not run without the lock');
     assert((await readLock()) === '99999', 'a stale lock is left alone while another breaker is at work');
     assert(await exists(breakFile), "the other breaker's lock is not lifted while it is fresh");
     await rm(breakFile);
@@ -130,9 +131,10 @@ try {
   {
     const { withNotesLock } = build(lockFile, { timeoutMs: 300 });
     await writeFile(lockFile, 'live:owner\n');
-    let held = null;
-    await withNotesLock(async (locked) => { held = locked; });
-    assert(held === false && (await readLock()) === 'live:owner', 'a lock younger than the stale age is never removed');
+    let taskRan = false;
+    const failure = await withNotesLock(async () => { taskRan = true; }).catch((error) => error);
+    assert(failure instanceof Error && failure.message.includes('busy') && taskRan === false, 'a fresh lock that stays busy makes the waiter fail closed');
+    assert((await readLock()) === 'live:owner', 'a lock younger than the stale age is never removed');
     await rm(lockFile);
   }
   console.log('lock owner test passed');

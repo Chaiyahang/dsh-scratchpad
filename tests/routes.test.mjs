@@ -9,7 +9,7 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const harness = await createHarness();
 try {
-  assert(harness.routes.size === 10, `one route per path (got ${harness.routes.size})`);
+  assert(harness.routes.size === 14, `one route per path (got ${harness.routes.size})`);
   assert(
     [...harness.routes.get('/api/scratchpad/notes').methods].sort().join(',') === 'GET,POST',
     'notes route carries GET and POST',
@@ -25,6 +25,22 @@ try {
   assert(
     [...harness.routes.get('/api/scratchpad/snapshots').methods].sort().join(',') === 'GET,POST',
     'the snapshots route carries GET and POST',
+  );
+  assert(
+    [...harness.routes.get('/api/scratchpad/config').methods].join(',') === 'GET',
+    'the config route carries GET only',
+  );
+  assert(
+    [...harness.routes.get('/api/scratchpad/summary').methods].join(',') === 'GET',
+    'the summary route carries GET only',
+  );
+  assert(
+    [...harness.routes.get('/api/scratchpad/snapshots/restore').methods].join(',') === 'POST',
+    'the snapshot restore route carries POST only',
+  );
+  assert(
+    [...harness.routes.get('/api/scratchpad/tags/bulk').methods].join(',') === 'POST',
+    'the bulk tag route carries POST only',
   );
   assert(harness.warnings.length === 0, `no registration warnings (got ${harness.warnings.join(' | ')})`);
 
@@ -42,7 +58,7 @@ try {
   // disposers free the paths, then the new generation registers cleanly.
   const warningsBefore = harness.warnings.length;
   harness.reload();
-  assert(harness.routes.size === 10, 'reload keeps exactly ten routes');
+  assert(harness.routes.size === 14, 'reload keeps exactly fourteen routes');
   assert(harness.warnings.length === warningsBefore, 'reload registers without warnings');
   const afterReload = await harness.request('GET', '/api/scratchpad/notes');
   assert(afterReload.status === 200, 'reloaded route still dispatches');
@@ -58,7 +74,7 @@ try {
   let restored = false;
   for (let attempt = 0; attempt < 40 && !restored; attempt += 1) {
     await delay(25);
-    restored = harness.routes.size === 10;
+    restored = harness.routes.size === 14;
   }
   assert(restored, 'the bounded retry registers every route after the retired generation lets go');
   const afterRetry = await harness.request('GET', '/api/scratchpad/notes');

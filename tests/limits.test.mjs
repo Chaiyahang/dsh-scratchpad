@@ -141,3 +141,37 @@ try {
 } finally {
   await harness.cleanup();
 }
+
+// A valid JSON number can still be outside Date's range. Every timestamp a
+// card formats must be normalized at the boundary so a bad import cannot make
+// the archive, trash or history views throw RangeError.
+{
+  const stamps = await createHarness();
+  try {
+    const saved = await stamps.request('POST', '/api/scratchpad/notes', {
+      json: {
+        note: {
+          id: 'time-bomb', text: 'huge stamps', createdAt: 1, updatedAt: 2,
+          archivedAt: 1e300, deletedAt: 1e300, attachments: [],
+        },
+      },
+    });
+    assert(saved.status === 200, 'a note with out-of-range timestamps is accepted and normalized');
+    assert(saved.body.note.archivedAt === 0 && saved.body.note.deletedAt === 0,
+      'out-of-range archivedAt and deletedAt are replaced with 0');
+    const listed = await stamps.request('GET', '/api/scratchpad/notes');
+    const item = listed.body.notes.find((note) => note.id === 'time-bomb');
+    assert(item && Number.isFinite(new Date(item.archivedAt).getTime()), 'the listed timestamps are valid Date inputs');
+    // History is read from disk too; a hand-edited or old bad entry must not
+    // reach the client's formatter.
+    const dir = join(stamps.dir, 'scratchpad');
+    await writeFile(join(dir, 'history.json'), JSON.stringify({ version: 1, entries: { 'time-bomb': [{ text: 'old', updatedAt: 1e300 }] } }), 'utf8');
+    stamps.reload();
+    const history = await stamps.request('GET', '/api/scratchpad/notes/history', { query: { id: 'time-bomb' } });
+    assert(history.status === 200 && history.body.history.length === 1, 'bad history timestamps are still returned');
+    assert(Number.isFinite(new Date(history.body.history[0].updatedAt).getTime()), 'history timestamps are normalized for the client');
+  } finally {
+    await stamps.cleanup();
+  }
+  console.log('limits (timestamp range) test passed');
+}

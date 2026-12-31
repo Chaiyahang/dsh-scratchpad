@@ -119,6 +119,10 @@ assert(slice('const deleteForever = useCallback((note) => {', 'const toggleArchi
   'deleting a note forever says that earlier snapshots may hold it');
 assert(source.includes("const leftOut = Number(result.skipped) || 0;") && source.includes("t('data.importSkipped')"),
   'an import reports how many notes the Host left out');
+assert(source.includes("const missing = Number(result.missingAttachments) || 0;") && source.includes("t('data.importMissing')"),
+  'an import reports how many attachment payloads were missing');
+assert(source.includes("offline ? h('div', { className: 'dsh-sp__notice', role: 'status'") && source.includes("t('panel.offline')"),
+  'the offline state is actually rendered, not only tracked');
 assert(['trash.emptied', 'trash.deletedForever'].every((key) => dicts.en[key].includes('Clear all backups') && dicts.zh[key].includes('清除所有备份')),
   'after a delete the panel names the entry that erases what is left');
 
@@ -139,7 +143,7 @@ assert(purgeDialog.includes('disabled: purging || backupPurge.count === 0'), 'no
 assert(purgeDialog.includes('onClick: () => { void confirmClearBackups(); }') && !purgeDialog.includes('clearSnapshotsRemote()'),
   'only the dialog\'s button starts the purge');
 assert(source.includes('body: JSON.stringify({ confirm: true })'), 'and the request carries the confirmation');
-assert(slice('// Esc dismisses the import and purge dialogs', '}, [backupPurge, importPreview, historyOpen, listView, query]);')
+assert(slice('// Esc dismisses the import and purge dialogs', '}, [backupPurge, importPreview, snapshotRestore, historyOpen, listView, query]);')
   .includes('else if (backupPurge) setBackupPurge(null);'), 'Esc closes the question without purging');
 // Run against stand-ins for the two calls and the state setters.
 {
@@ -159,7 +163,7 @@ assert(slice('// Esc dismisses the import and purge dialogs', '}, [backupPurge, 
     (value) => { notice = value; },
   );
   const confirmClearBackups = new Function('useCallback', 'setPurging', 'clearSnapshotsRemote', 'setBackupPurge', 'setNotice', 't',
-    `${slice('const confirmClearBackups = useCallback(async () => {', '      // The panel claims every drop except plain text')} return confirmClearBackups;`)(
+    `${slice('const confirmClearBackups = useCallback(async () => {', '      /** Open the restore dialog with the available snapshots. */')} return confirmClearBackups;`)(
     useCallback,
     (value) => calls.push(['purging', value]),
     remote('purge', () => ({ ok: true, removed: 7 })),

@@ -92,7 +92,46 @@ try {
   const diskIds = onDisk.notes.map((note) => note.id).sort().join(',');
   assert(diskIds === 'fresh,live', 'expired soft-deletes are purged from disk, recent ones kept');
   assert(!(await readdir(join(dir, 'files'))).includes('att-old.png'), 'purged attachments are removed from disk');
-  console.log('recovery (purge) test passed');
+console.log('recovery (purge) test passed');
 } finally {
   await sweeper.cleanup();
 }
+
+// A file that is valid JSON but not a store document must be treated like
+// corruption: archive it, recover the rotated backup, and never rotate the bad
+// shape over the good backup on the next save. Before this guard, `{}` parsed
+// as an empty store and the next save replaced .bak with `{}` — silent loss of
+// every note that had only the backup left.
+for (const [label, badShape] of [
+  ['empty object', '{}'],
+  ['non-array notes', '{"version":1,"revision":9,"notes":{}}'],
+  ['unknown version', '{"version":2,"revision":9,"notes":[]}'],
+]) {
+  const shaped = await createHarness();
+  const dir = join(shaped.dir, 'scratchpad');
+  const liveFile = join(dir, 'notes.json');
+  try {
+    const base = { text: 'shape check', createdAt: 1, updatedAt: 1, attachments: [] };
+    await shaped.request('POST', '/api/scratchpad/notes', { json: { note: { ...base, id: 'shape-1' } } });
+    await shaped.request('POST', '/api/scratchpad/notes', { json: { note: { ...base, id: 'shape-2' } } });
+    await writeFile(liveFile, badShape, 'utf8');
+    shaped.reload();
+
+    const listed = await shaped.request('GET', '/api/scratchpad/notes');
+    assert(listed.status === 200 && listed.body.notes.some((item) => item.id === 'shape-1'),
+      `a ${label} store falls back to the rotated backup instead of starting empty`);
+    assert(shaped.warnings.some((line) => line.includes('unreadable') && line.includes('notes.json.bak')),
+      `a ${label} store logs backup recovery`);
+    assert((await readdir(dir)).some((name) => /^notes\.json\.corrupt-/.test(name)),
+      `a ${label} store is archived for manual recovery`);
+
+    const saved = await shaped.request('POST', '/api/scratchpad/notes', { json: { note: { ...base, id: 'shape-3' } } });
+    assert(saved.status === 200, `saving after recovering a ${label} store works`);
+    const backup = JSON.parse(await readFile(join(dir, 'notes.json.bak'), 'utf8'));
+    assert(Array.isArray(backup.notes) && backup.notes.some((item) => item.id === 'shape-1'),
+      `the good backup survives the first save after a ${label} store`);
+  } finally {
+    await shaped.cleanup();
+  }
+}
+console.log('recovery (malformed shape) test passed');

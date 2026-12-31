@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.10.0 — 2026-12-31
+
+### Added
+
+- **PTC 结构化工具输出**：9 个 Agent 工具改为返回 canonical JSON（`output.schema` 为对象），`output.render` 保留原有可读文本；`scratchpad_list/search/read/create/append/update/delete/archive/attach` 的 id、标签、分页位置、附件路径等不再需要从文本里解析
+- **可配置 `Config`**：导出 Standard Schema（DSH 内使用 Schemastery），支持调整 `maxAttachmentBytes`、`maxTextLength`、`trashRetentionDays`、`historyVersions`、`snapshotKeep`、`toolTimeoutMs`、`pollIntervalMs`、`saveDelayMs`；新增 `GET /api/scratchpad/config` 让面板同步运行时上限与节流参数
+- **DSH 0.4.1 交互集成**：对话选区浮条新增「存为便签」（`conversation.chat.selection-actions`）；侧栏便签行尾显示未完成待办角标（`sidebar.panellist.trailing`，由轻量 `GET /api/scratchpad/summary` 驱动）
+- **快照列表与恢复**：`GET /api/scratchpad/snapshots` 返回可恢复快照列表；新增 `POST /api/scratchpad/snapshots/restore` 与面板「⋯ → 从快照恢复…」对话框；恢复前自动拍 pre-restore 快照，附件文件缺失时从快照硬链接补回
+- **批量标签接口**：`POST /api/scratchpad/tags/bulk` 在单次锁内完成标签改名/删除，面板不再逐条保存；私密标记仍只能逐条操作
+- **插件详情页与图标**：新增 `docs/DETAIL.md` / `docs/DETAIL.zh.md` 与本地 16:9 `docs/preview.svg`，`meta.detail` 本地化；重绘 36×36 自包含实色图标（不依赖 `currentColor`）
+
+### Fixed
+
+- **快捷键与 DSH 核心冲突**：`scratchpad.search.alt` 改为 `⌘⌥⇧F` / `Ctrl+Alt+Shift+F`，不再与 DSH `session.fork` 的桌面端 `⌘⌥F` 冲突；每个槽位只注册首个成功候选，提示仅显示实际绑定
+- **损坏 store 被当空库**：`sanitizeStore` 严格校验 `version`/`notes` 数组，`{}`、非数组 `notes` 或未知版本会被归档并从 `notes.json.bak` 恢复，不再在下次保存时覆盖备份
+- **客户端保存竞态**：保存请求串行化；附件上传完成后重新读取编辑器，不再用旧快照覆盖上传期间输入；`openNote`/`startDraft` 保存失败时中止切换；归档/置顶/存为便签前先落盘未保存内容；冲突覆盖期间继续输入不会丢失
+- **导出/导入预算**：导出按原始附件 70% 预检并校验最终 JSON 字节数不超过 100 MB，修复 base64 膨胀导致“能导出不能导入”；导入结果报告缺失附件数量
+- **数据一致性**：锁等待超时改为拒绝写入并提示重试（不再无锁写入）；`writeState` 序列化当前 mutation 的 state；快照遇到缺失附件失败并告警；软删除便签拒绝带旧基线的保存以防复活；`deletedAt`/`archivedAt` 与历史时间戳做 Date 范围校验
+- **无障碍与反馈**：渲染连接中断提示条；修复 Lightbox 上一张/下一张的 `aria-label`；离线/同步状态文案不再闲置
+- **主题适配**：面板样式改用 `--dsw-alias-*` 语义 token（含品牌色、diff 颜色、阴影、确认按钮与 Agent 徽标），移除字面色值
+- **文档与发布元数据**：`engines.dsh` 收窄为 `>=0.4.0-rc.2 <0.5.0`；`exports` 补 `./package.json`；`files` 包含 `docs`；README 修正导入模式、锁超时、导出预算、备用快捷键与恢复快照说明
+
+### Tests
+
+- 新增快捷键冲突/候选注册、损坏 store 恢复、客户端保存竞态、导出/导入预算、快照完整性、快照恢复、Config、PTC 结构化工具、DSH 集成、批量标签、客户端运行时配置等回归测试；全量 58 个测试文件通过
+
 ## 0.9.3 — 2026-12-26
 
 ### Fixed
