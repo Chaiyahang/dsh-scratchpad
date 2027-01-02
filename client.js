@@ -15,15 +15,20 @@ window.__ModuleLoader__.load({
     /** Locale namespace and the `main` key / sidebar id share one identifier. */
     const NS = 'scratchpad';
     /** Keep in sync with package.json; tests/version.test.mjs guards the pair. */
-    const VERSION = '0.10.0';
+    const VERSION = '0.11.0';
     const PANEL_ID = 'scratchpad';
     const PANEL_ORDER = -1;
+    const RIGHT_TAB_ID = '@chaiyahang/dsh-scratchpad/panel';
+    const SCRATCHPAD_TOOL_NAMES = ['scratchpad_list', 'scratchpad_search', 'scratchpad_read', 'scratchpad_create', 'scratchpad_append', 'scratchpad_update', 'scratchpad_delete', 'scratchpad_archive', 'scratchpad_attach'];
     const STYLE_ID = '@chaiyahang/dsh-scratchpad/panel.css';
     const API = '/api/scratchpad';
     const LEGACY_DB = 'dsh-scratchpad-panel';
     const MIGRATION_FLAG = 'dsh-scratchpad-panel:host-migrated';
     const SAVE_DELAY = 300;
     const POLL_DELAY = 4000;
+    /** Long notes scroll inside a bounded editor/preview instead of growing the composer off-screen. */
+    const MAX_EDITOR_HEIGHT = 360;
+    const MAX_MARKDOWN_RENDER_CHARS = 100_000;
     const UNDO_DELAY_MS = 8000;
     const TRASH_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
     const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
@@ -191,6 +196,7 @@ window.__ModuleLoader__.load({
         'editor.preview': 'Preview',
         'editor.edit': 'Edit',
         'editor.emptyPreview': 'Nothing to preview yet.',
+        'editor.previewTruncated': 'Preview truncated: showing the first 100,000 characters.',
         'editor.task': 'Task',
         'shortcut.open': 'Open scratchpad',
         'shortcut.new': 'New note',
@@ -260,6 +266,22 @@ window.__ModuleLoader__.load({
         'selection.saved': 'Saved',
         'selection.failed': 'Save failed',
         'sidebar.openTodos': 'Open to-dos',
+        'command.note': 'Scratchpad',
+        'command.noteDesc': 'Open the Scratchpad panel',
+        'input.noteHint': 'Insert note text',
+        'tool.list': 'List notes',
+        'tool.search': 'Search notes',
+        'tool.read': 'Read note',
+        'tool.create': 'Create note',
+        'tool.append': 'Append to note',
+        'tool.update': 'Update note',
+        'tool.delete': 'Delete note',
+        'tool.archive': 'Archive note',
+        'tool.attach': 'Attach file',
+        'tool.open': 'Open Scratchpad',
+        'tool.running': 'Running…',
+        'tool.done': 'Done',
+        'tool.failed': 'Failed',
       },
       zh: {
         'panel.title': '便签',
@@ -397,6 +419,7 @@ window.__ModuleLoader__.load({
         'editor.preview': '预览',
         'editor.edit': '编辑',
         'editor.emptyPreview': '还没有内容可预览。',
+        'editor.previewTruncated': '预览已截断：仅显示前 100,000 个字符。',
         'editor.task': '待办',
         'shortcut.open': '打开便签',
         'shortcut.new': '新建便签',
@@ -466,6 +489,22 @@ window.__ModuleLoader__.load({
         'selection.saved': '已存为便签',
         'selection.failed': '保存失败',
         'sidebar.openTodos': '未完成待办',
+        'command.note': '便签',
+        'command.noteDesc': '打开便签面板',
+        'input.noteHint': '插入便签正文',
+        'tool.list': '列出便签',
+        'tool.search': '搜索便签',
+        'tool.read': '读取便签',
+        'tool.create': '新建便签',
+        'tool.append': '追加便签',
+        'tool.update': '更新便签',
+        'tool.delete': '删除便签',
+        'tool.archive': '归档便签',
+        'tool.attach': '添加附件',
+        'tool.open': '打开便签',
+        'tool.running': '执行中…',
+        'tool.done': '完成',
+        'tool.failed': '失败',
       },
     };
 
@@ -516,8 +555,8 @@ window.__ModuleLoader__.load({
     .dsh-sp__mdBtn:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1)}
     .dsh-sp__mdBtn svg{width:15px;height:15px}
 .dsh-sp__editor[data-drag="true"]{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-2)}
-    .dsh-sp__textarea{width:100%;box-sizing:border-box;border:none;background:transparent;color:var(--dsw-alias-label-primary);font-family:inherit;font-size:13px;line-height:1.65;resize:none;outline:none;flex:0 1 auto;min-height:160px;overflow-y:auto;padding:0;display:block}
-    .dsh-sp__preview{width:100%;box-sizing:border-box;flex:0 1 auto;min-height:160px;overflow-y:auto;font-size:13px;line-height:1.65;padding:0;color:var(--dsw-alias-label-primary)}
+    .dsh-sp__textarea{width:100%;box-sizing:border-box;border:none;background:transparent;color:var(--dsw-alias-label-primary);font-family:inherit;font-size:13px;line-height:1.65;resize:none;outline:none;flex:0 1 auto;min-height:160px;max-height:360px;overflow-y:auto;padding:0;display:block}
+    .dsh-sp__preview{width:100%;box-sizing:border-box;flex:0 1 auto;min-height:160px;max-height:360px;overflow-y:auto;font-size:13px;line-height:1.65;padding:0;color:var(--dsw-alias-label-primary)}
 .dsh-sp__previewEmpty{font-size:13px;color:var(--dsw-alias-label-secondary)}
 .dsh-sp__mdH{margin:2px 0 6px;line-height:1.35;color:var(--dsw-alias-label-primary);font-weight:600}
 .dsh-sp__mdH1{font-size:15px}
@@ -614,7 +653,9 @@ window.__ModuleLoader__.load({
 .dsh-sp__pinnedFlag{display:inline-flex;align-items:center;gap:3px;font-size:12px;color:var(--dsh-sp-accent-text)}
 .dsh-sp__noteTools{display:flex;align-items:center;gap:2px;margin-left:auto;opacity:.4;transition:opacity .1s var(--dsh-sp-ease)}
 .dsh-sp__note:hover .dsh-sp__noteTools,.dsh-sp__note:focus-within .dsh-sp__noteTools{opacity:1}
-@media (hover:none){.dsh-sp__noteTools{opacity:1;transition:none}}
+    @media (hover:none){.dsh-sp__noteTools{opacity:1;transition:none}}
+    @media (hover:none){.dsh-sp__tileRename{opacity:1;transition:none}}
+    @media (pointer:coarse){.dsh-sp__noteBtn{min-width:34px;height:34px}.dsh-sp__tileRemove,.dsh-sp__tileRename{width:26px;height:26px}}
     .dsh-sp__note[data-active="true"]{border-color:var(--dsh-sp-accent)}
 .dsh-sp__note[data-cursor="true"]{outline:2px solid var(--dsh-sp-accent);outline-offset:-2px}
 .dsh-sp__note.dsh-sp__note--pinned,.dsh-sp__note.dsh-sp__note--pinned[data-active="true"]{border-color:var(--dsh-sp-accent);background:color-mix(in srgb,var(--dsh-sp-accent) 5%,transparent)}
@@ -712,6 +753,12 @@ window.__ModuleLoader__.load({
 .dsh-sp__mdTable th,.dsh-sp__mdTable td{border:1px solid var(--dsw-alias-border-l1);padding:4px 8px;text-align:left;vertical-align:top;word-break:break-word}
 .dsh-sp__mdTable th{background:var(--dsw-alias-bg-layer-2);font-weight:600}
     .dsh-sp__trailBadge{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base);font-size:10px;line-height:1;font-weight:600;box-sizing:border-box}
+    .dsh-sp__toolCard{display:flex;flex-direction:column;gap:6px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);padding:8px 10px;color:var(--dsw-alias-label-primary)}
+    .dsh-sp__toolHead{display:flex;align-items:center;gap:8px}
+    .dsh-sp__toolAction{font-weight:600;font-size:12px}
+    .dsh-sp__toolStatus{font-size:12px;color:var(--dsw-alias-label-secondary)}
+    .dsh-sp__toolCard[data-state="error"] .dsh-sp__toolStatus{color:var(--dsw-alias-state-error-primary)}
+    .dsh-sp__toolLine{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 `;
 
     // ---------------------------------------------------------------------
@@ -765,6 +812,57 @@ window.__ModuleLoader__.load({
     /** Combined snapshot: the live list and the trash ride one conditional poll. */
     async function fetchSnapshot(since) {
       return apiJson(since > 0 ? API + '/notes?include=trash&since=' + since : API + '/notes?include=trash');
+    }
+
+    /** Paginated summaries (or full bodies for search/todo) from the Host. */
+    async function fetchViewPage({ view, query, tag, limit, offset = 0, full = false, since = 0, todos = false }) {
+      const parsed = parseQuery(query || '');
+      const summaryView = todos ? 'notes' : view;
+      const params = {
+        view: summaryView,
+        limit,
+        offset,
+        since,
+        full: full || parsed.terms.length > 0,
+      };
+      if (summaryView === 'trash') {
+        // Trash keeps the old unfiltered listing.
+      } else {
+        if (parsed.terms.length > 0) params.terms = parsed.terms;
+        if (parsed.after > 0) params.after = parsed.after;
+        if (parsed.before > 0) params.before = parsed.before;
+        if (summaryView === 'notes' && tag) params.tag = tag;
+      }
+      return fetchSummary(params);
+    }
+
+    async function fetchSummary(params = {}) {
+      const q = new URLSearchParams();
+      if (params.view) q.set('view', params.view);
+      if (params.limit) q.set('limit', String(params.limit));
+      if (params.offset) q.set('offset', String(params.offset));
+      if (params.since) q.set('since', String(params.since));
+      if (params.tag) q.set('tag', params.tag);
+      if (params.terms && params.terms.length) q.set('terms', JSON.stringify(params.terms));
+      if (params.after) q.set('after', String(params.after));
+      if (params.before) q.set('before', String(params.before));
+      if (params.full) q.set('full', '1');
+      return apiJson(`${API}/notes/summary?${q.toString()}`);
+    }
+
+    async function fetchNoteItem(id) {
+      return apiJson(`${API}/notes/item?id=${encodeURIComponent(id)}`);
+    }
+
+    function isTruncatedNote(note) {
+      return Boolean(note && (note.excerptTruncated || (typeof note.textLength === 'number' && typeof note.text === 'string' && note.textLength > note.text.length)));
+    }
+
+    /** A list summary carries only the excerpt; fetch the full body on demand. */
+    async function fullNoteOf(note) {
+      if (!isTruncatedNote(note)) return note;
+      const body = await fetchNoteItem(note.id);
+      return body.note;
     }
 
     /**
@@ -2663,6 +2761,9 @@ window.__ModuleLoader__.load({
             event.stopPropagation();
             onOpen(attachment);
           },
+          onKeyDown: (event) => {
+            if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+          },
         },
         attachment.kind === 'image'
           ? h('img', { className: 'dsh-sp__thumbImg', src: attachmentUrl(attachment.id, false, 'thumb'), alt: '', loading: 'lazy', decoding: 'async' })
@@ -2713,6 +2814,13 @@ window.__ModuleLoader__.load({
     function Lightbox({ attachment, attachments, onNavigate, onClose, t, onSend, onSaveNote }) {
       const list = Array.isArray(attachments) ? attachments : [];
       const index = list.findIndex((item) => item.id === attachment.id);
+      const dialogRef = useRef(null);
+      const focusDialog = () => {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        const focusable = [...dialog.querySelectorAll('button:not(:disabled), a[href]')];
+        (focusable[0] || dialog).focus?.();
+      };
       const step = (delta) => {
         if (list.length < 2 || index < 0 || typeof onNavigate !== 'function') return;
         onNavigate(list[(index + list.length + delta) % list.length]);
@@ -2726,6 +2834,36 @@ window.__ModuleLoader__.load({
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
       }, [onClose]);
+      useEffect(() => {
+        const previous = document.activeElement;
+        const timer = window.setTimeout(focusDialog, 0);
+        const onKeyDown = (event) => {
+          if (event.key !== 'Tab') return;
+          const dialog = dialogRef.current;
+          if (!dialog) return;
+          const focusable = [...dialog.querySelectorAll('button:not(:disabled), a[href]')];
+          if (focusable.length === 0) {
+            event.preventDefault();
+            dialog.focus?.();
+            return;
+          }
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => {
+          window.clearTimeout(timer);
+          window.removeEventListener('keydown', onKeyDown);
+          if (previous && typeof previous.focus === 'function') previous.focus();
+        };
+      }, []);
       useEffect(() => {
         if (list.length < 2 || index < 0 || typeof onNavigate !== 'function') return undefined;
         const onKeyDown = (event) => {
@@ -2746,6 +2884,8 @@ window.__ModuleLoader__.load({
       const isImage = attachment.kind === 'image';
       const isText = !isPdf && !isImage && isTextAttachment(attachment);
       return h('div', {
+        ref: dialogRef,
+        tabIndex: -1,
         className: 'dsh-sp__lightbox',
         role: 'dialog',
         'aria-modal': 'true',
@@ -3119,8 +3259,61 @@ window.__ModuleLoader__.load({
       const [snapshotRestore, setSnapshotRestore] = useState(null);
       /** A restore is in flight; dialog buttons wait for it. */
       const [restoringSnapshot, setRestoringSnapshot] = useState(false);
+      /** Element focused before a modal opened; restored when it closes. */
+      const restoreFocusRef = useRef(null);
       /** Host tunables read at mount; defaults apply until /config answers. */
       const [runtimeConfig, setRuntimeConfig] = useState(DEFAULT_RUNTIME_CONFIG);
+      /** Unfiltered tab counts, tag census and open-task total from summary responses. */
+      const [viewCounts, setViewCounts] = useState(null);
+      const [summaryTags, setSummaryTags] = useState(null);
+      const [openTasksTotal, setOpenTasksTotal] = useState(null);
+      const [notesTotal, setNotesTotal] = useState(0);
+      const [loadingMore, setLoadingMore] = useState(false);
+      /** Full live notes loaded only while the To-dos view is open. */
+      const [todoNotes, setTodoNotes] = useState(null);
+      const lastFilterKeyRef = useRef('');
+      const filterRequestRef = useRef(0);
+      /** Trap Tab inside an open modal and return focus to its opener on close. */
+      useEffect(() => {
+        const modalOpen = Boolean(importPreview || backupPurge || snapshotRestore);
+        if (!modalOpen) return undefined;
+        restoreFocusRef.current = document.activeElement;
+        const focusables = (dialog) => [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])')];
+        const timer = window.setTimeout(() => {
+          const dialog = document.querySelector('.dsh-sp__modal');
+          if (!dialog) return;
+          const items = focusables(dialog);
+          const active = document.activeElement;
+          if (!dialog.contains(active)) (items[0] || dialog).focus?.();
+        }, 0);
+        const onKeyDown = (event) => {
+          if (event.key !== 'Tab') return;
+          const dialog = document.querySelector('.dsh-sp__modal');
+          if (!dialog) return;
+          const focusable = focusables(dialog);
+          if (focusable.length === 0) {
+            event.preventDefault();
+            dialog.focus?.();
+            return;
+          }
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => {
+          window.clearTimeout(timer);
+          window.removeEventListener('keydown', onKeyDown);
+          const previous = restoreFocusRef.current;
+          if (previous && typeof previous.focus === 'function') previous.focus();
+        };
+      }, [importPreview, backupPurge, snapshotRestore]);
       const [tagDraft, setTagDraft] = useState('');
       const [selectedTag, setSelectedTag] = useState('');
       /** Whether the editor shows the note's earlier versions. */
@@ -3160,6 +3353,7 @@ window.__ModuleLoader__.load({
       const importInputRef = useRef(null);
       /** The panel root, observed for width so breakpoints track the panel itself. */
       const panelRef = useRef(null);
+      const feedIdRef = useRef('dsh-sp-feed-' + Math.random().toString(36).slice(2, 8));
       const draftTimerRef = useRef(0);
       /** Images whose missing thumbnail was tried this session, so one that cannot be made is not retried on every refresh. */
       const thumbTriedRef = useRef(new Set());
@@ -3312,21 +3506,18 @@ window.__ModuleLoader__.load({
             } catch {}
             if (!alive) return;
             setRuntimeConfig(loadedConfig);
-            const snapshot = await fetchSnapshot();
+            const first = await fetchViewPage({ view: 'notes', query: '', tag: '', limit: INITIAL_RENDER, offset: 0 });
             if (!alive) return;
-            const sorted = sortNotes(snapshot.notes);
-            setNotes(sorted);
-            setTrashed(sortByDeleted(snapshot.trashed || []));
-            setArchived(sortByArchived(snapshot.archived || []));
-            revisionRef.current = snapshot.revision;
+            setNotes(sortNotes(first.notes));
+            setNotesTotal(first.total);
+            setViewCounts(first.counts);
+            setSummaryTags(first.tags);
+            setOpenTasksTotal(first.openTasks);
+            revisionRef.current = first.revision;
+            lastFilterKeyRef.current = 'notes\u0000\u0000';
             setLoadError(false);
             setLoadErrorMessage('');
-            if (!restoreDraft() && sorted.length > 0) {
-              // Fresh panel entry starts an empty composer: switching to the
-              // panel is a new jot, not a reopen of the newest note. Editing an
-              // existing note is the card's job (openNote), never the default.
-              setSaveState('idle');
-            }
+            restoreDraft();
             setReady(true);
           } catch (error) {
             if (!alive) return;
@@ -3357,7 +3548,8 @@ window.__ModuleLoader__.load({
         };
       }, [flush]);
 
-      // Follow writes made elsewhere: the Agent tools, or another window.
+      // Follow writes made elsewhere: poll a light summary (full bodies only for
+      // search/todo); only the open note is refetched when it changed.
       useEffect(() => {
         if (!ready) return undefined;
         let alive = true;
@@ -3367,31 +3559,51 @@ window.__ModuleLoader__.load({
           busy = true;
           try {
             const since = revisionRef.current;
-            const snapshot = await fetchSnapshot(since);
+            const parsed = parseQuery(query);
+            const full = parsed.terms.length > 0;
+            let body;
+            if (listView === 'todos') {
+              body = await fetchViewPage({ view: 'notes', query, tag: selectedTag, limit: 1000, full: true, todos: true, since });
+            } else if (listView === 'archive') {
+              body = await fetchViewPage({ view: 'archive', query, limit: 500, full, since });
+            } else if (listView === 'trash') {
+              body = await fetchViewPage({ view: 'trash', query, limit: 500, since });
+            } else {
+              body = await fetchViewPage({ view: 'notes', query, tag: selectedTag, limit: Math.max(INITIAL_RENDER, notes.length), full, since });
+            }
             if (!alive) return;
             pollFailRef.current = 0;
             setOffline(false);
             setLoadError(false);
             setLoadErrorMessage('');
-            if (snapshot.revision === revisionRef.current) return; // nothing changed anywhere
-            revisionRef.current = snapshot.revision;
-            setNotes(sortNotes(snapshot.notes));
-            setTrashed(sortByDeleted(snapshot.trashed || []));
-            setArchived(sortByArchived(snapshot.archived || []));
+            if (body.revision === revisionRef.current) return; // nothing changed anywhere
+            revisionRef.current = body.revision;
+            setViewCounts(body.counts);
+            setSummaryTags(body.tags);
+            setOpenTasksTotal(body.openTasks);
+            if (listView === 'todos') setTodoNotes(sortNotes(body.notes));
+            else if (listView === 'archive') setArchived(sortByArchived(body.notes));
+            else if (listView === 'trash') setTrashed(sortByDeleted(body.notes));
+            else { setNotes(sortNotes(body.notes)); setNotesTotal(body.total); }
             if (pendingRef.current) {
               void flush();
               return;
             }
             const current = editorRef.current;
             if (!current.id || dirtyRef.current) return;
-            const fresh = snapshot.notes.find((note) => note.id === current.id);
-            if (!fresh) {
-              updateEditor(emptyEditor());
-              setConflict(null);
-              baseRef.current = 0;
-              setSaveState('idle');
+            let fresh = null;
+            try {
+              fresh = (await fetchNoteItem(current.id)).note;
+            } catch (error) {
+              if (error?.status === 404) {
+                updateEditor(emptyEditor());
+                setConflict(null);
+                baseRef.current = 0;
+                setSaveState('idle');
+              }
               return;
             }
+            if (!alive) return;
             if (fresh.updatedAt !== current.updatedAt || fresh.text !== current.text || fresh.pinned !== current.pinned
               || fresh.attachments.length !== current.attachments.length) {
               const contentChanged = fresh.text !== current.text || fresh.attachments.length !== current.attachments.length;
@@ -3416,7 +3628,7 @@ window.__ModuleLoader__.load({
           window.clearInterval(interval);
           window.removeEventListener('focus', refresh);
         };
-      }, [ready, updateEditor, flush, runtimeConfig.pollIntervalMs]);
+      }, [ready, updateEditor, flush, runtimeConfig.pollIntervalMs, listView, query, selectedTag, notes.length]);
 
       // Images the panel did not upload itself arrive without a thumbnail (see
       // backfillThumb). Make the missing ones once, as the upload path does,
@@ -3528,7 +3740,13 @@ window.__ModuleLoader__.load({
             setNotice(error instanceof Error ? error.message : String(error));
           }
         };
-        void attempt(note, 2);
+        void (async () => {
+          try {
+            await attempt(await fullNoteOf(note), 2);
+          } catch (error) {
+            setNotice(error instanceof Error ? error.message : String(error));
+          }
+        })();
       }, [applyToNotes, updateEditor]);
 
       const commitTag = useCallback(() => {
@@ -3751,18 +3969,27 @@ window.__ModuleLoader__.load({
         }
         const saved = await flush(true);
         if (!saved) return;
+        let full = note;
+        if (isTruncatedNote(note)) {
+          try {
+            full = (await fetchNoteItem(note.id)).note;
+          } catch (error) {
+            setNotice(error instanceof Error ? error.message : String(error));
+            return;
+          }
+        }
         clearDraft();
         dirtyRef.current = false;
         setConflict(null);
         setHistoryOpen(false);
-        updateEditor(copyOf(note));
-        baseRef.current = note.updatedAt;
+        updateEditor(copyOf(full));
+        baseRef.current = full.updatedAt;
         setSaveState('saved');
         setTagDraft('');
         setComposerOpen(true);
         // Keep the feed and editor in sync: bring the opened card into view.
         window.setTimeout(() => {
-          const element = document.querySelector('.dsh-sp__listScroll [data-active="true"]');
+          const element = panelRef.current?.querySelector('.dsh-sp__listScroll [data-active="true"]');
           if (element) element.scrollIntoView({ block: 'nearest' });
         }, 60);
         textareaRef.current?.focus();
@@ -3836,7 +4063,7 @@ window.__ModuleLoader__.load({
             const saved = await flushBody(true);
             if (!saved) return;
           }
-          const start = active ? { ...editorRef.current, updatedAt: baseRef.current } : note;
+          const start = active ? { ...editorRef.current, updatedAt: baseRef.current } : await fullNoteOf(note);
           // A pin flip rewrites the whole note, so save it against the version
           // it was read from; on a race, rebase onto the stored version and
           // retry, so pinning never clobbers text changed elsewhere.
@@ -3911,7 +4138,8 @@ window.__ModuleLoader__.load({
       const restoreNote = useCallback((restore) => {
         void (async () => {
           try {
-            const body = await saveNoteRemote(restore);
+            const full = await fullNoteOf(restore);
+            const body = await saveNoteRemote(full);
             applyToNotes(body.note);
             const snapshot = await fetchSnapshot();
             setNotes(sortNotes(snapshot.notes));
@@ -3960,7 +4188,7 @@ window.__ModuleLoader__.load({
             const saved = await flushBody(true);
             if (!saved) return;
           }
-          const start = active ? { ...editorRef.current, updatedAt: baseRef.current } : note;
+          const start = active ? { ...editorRef.current, updatedAt: baseRef.current } : await fullNoteOf(note);
           const attempt = async (target, triesLeft) => {
             try {
               const next = target.archivedAt ? 0 : Date.now();
@@ -4270,7 +4498,7 @@ window.__ModuleLoader__.load({
         const element = textareaRef.current;
         if (!element) return;
         element.style.height = 'auto';
-        element.style.height = `${element.scrollHeight}px`;
+        element.style.height = `${Math.min(element.scrollHeight, MAX_EDITOR_HEIGHT)}px`;
       }, []);
 
       useLayoutEffect(() => {
@@ -4323,15 +4551,22 @@ window.__ModuleLoader__.load({
       }, []);
 
       const sendToChat = useCallback((note) => {
-        if (!note || (note.text.trim() === '' && note.attachments.length === 0)) return;
-        const text = note.text.trim() === '' ? '' : note.text;
-        queueComposerText(text, note.attachments.map((attachment) => ({
-          id: attachment.id,
-          name: attachment.name,
-          type: attachment.type,
-        })));
-        sendToConversation();
-      }, [sendToConversation]);
+        if (!note) return;
+        void (async () => {
+          try {
+            const full = await fullNoteOf(note);
+            if (full.text.trim() === '' && full.attachments.length === 0) return;
+            queueComposerText(full.text.trim() === '' ? '' : full.text, full.attachments.map((attachment) => ({
+              id: attachment.id,
+              name: attachment.name,
+              type: attachment.type,
+            })));
+            sendToConversation();
+          } catch (error) {
+            setNotice(error instanceof Error ? error.message : String(error));
+          }
+        })();
+      }, [sendToConversation, t]);
 
       /** Export the given notes; ids travel in a POST body, not the query. */
       const runExport = useCallback((ids) => {
@@ -4358,15 +4593,29 @@ window.__ModuleLoader__.load({
       /** Copy one note's Markdown text to the clipboard. */
       const copyNoteText = useCallback((note) => {
         if (!note || typeof note.text !== 'string') return;
-        copyText(note.text);
-        setNotice(t('note.copied'));
+        void (async () => {
+          try {
+            const full = await fullNoteOf(note);
+            copyText(full.text);
+            setNotice(t('note.copied'));
+          } catch (error) {
+            setNotice(error instanceof Error ? error.message : String(error));
+          }
+        })();
       }, [t]);
 
       /** Download one note as a standalone .md file (client-side; no Host round trip). */
       const exportNoteMarkdown = useCallback((note) => {
         if (!note || typeof note.text !== 'string') return;
-        downloadTextFile(note.text, noteMarkdownFileName(note));
-        setNotice(t('note.exportedMd'));
+        void (async () => {
+          try {
+            const full = await fullNoteOf(note);
+            downloadTextFile(full.text, noteMarkdownFileName(full));
+            setNotice(t('note.exportedMd'));
+          } catch (error) {
+            setNotice(error instanceof Error ? error.message : String(error));
+          }
+        })();
       }, [t]);
 
       /** Text exit-ramp: every live note as one downloadable Markdown file. */
@@ -4562,9 +4811,15 @@ window.__ModuleLoader__.load({
             && document.format === 'dsh-scratchpad' && Array.isArray(document.notes)
             ? document.notes
             : null;
-          const liveIds = new Set(notes.map((note) => note.id));
-          for (const note of archived) liveIds.add(note.id);
-          const trashIds = new Set(trashed.map((note) => note.id));
+          // The open view may only hold a summary page; fetch complete id
+          // sets before computing the import preview counts.
+          const [freshNotes, freshArchived, freshTrash] = await Promise.all([
+            fetchSummary({ view: 'notes', limit: 1000 }),
+            fetchSummary({ view: 'archive', limit: 1000 }),
+            fetchSummary({ view: 'trash', limit: 1000 }),
+          ]);
+          const liveIds = new Set([...freshNotes.notes, ...freshArchived.notes].map((note) => note.id));
+          const trashIds = new Set(freshTrash.notes.map((note) => note.id));
           const documentIds = new Set();
           let newCount = 0;
           let replaceCount = 0;
@@ -4724,12 +4979,13 @@ window.__ModuleLoader__.load({
       }, [notes, archived, updateEditor, t, selectedTag]);
 
       const allTags = useMemo(() => {
+        if (summaryTags !== null) return summaryTags.map((item) => [item.tag, item.count]);
         const counts = new Map();
         for (const note of notes) {
           for (const tag of note.tags) counts.set(tag, (counts.get(tag) || 0) + 1);
         }
         return [...counts.entries()].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]));
-      }, [notes]);
+      }, [notes, summaryTags]);
 
       useEffect(() => {
         if (selectedTag !== '' && !allTags.some(([tag]) => tag === selectedTag)) setSelectedTag('');
@@ -4776,6 +5032,91 @@ window.__ModuleLoader__.load({
           && (parsedQuery.before === 0 || note.updatedAt <= parsedQuery.before))
         .filter((note) => termsMatch(note.text, note.tags, undefined, foldNoteText(note))), [archived, parsedQuery, termsMatch, foldNoteText]);
 
+      const applySummaryMeta = useCallback((body) => {
+        if (body.revision !== undefined) revisionRef.current = Math.max(revisionRef.current, body.revision || 0);
+        if (body.counts) setViewCounts(body.counts);
+        if (Array.isArray(body.tags)) setSummaryTags(body.tags);
+        if (typeof body.openTasks === 'number') setOpenTasksTotal(body.openTasks);
+      }, []);
+
+      /** Reload the active view (summaries normally, full bodies for search/todos). */
+      const reloadCurrentView = useCallback(async () => {
+        const parsed = parseQuery(query);
+        const full = parsed.terms.length > 0;
+        let body;
+        if (listView === 'todos') {
+          body = await fetchViewPage({ view: 'notes', query, tag: selectedTag, limit: 1000, full: true, todos: true });
+          setTodoNotes(sortNotes(body.notes));
+        } else if (listView === 'archive') {
+          body = await fetchViewPage({ view: 'archive', query, limit: 500, full });
+          setArchived(sortByArchived(body.notes));
+        } else if (listView === 'trash') {
+          body = await fetchViewPage({ view: 'trash', query, limit: 500 });
+          setTrashed(sortByDeleted(body.notes));
+        } else {
+          body = await fetchViewPage({ view: 'notes', query, tag: selectedTag, limit: Math.max(INITIAL_RENDER, notes.length), full });
+          setNotes(sortNotes(body.notes));
+          setNotesTotal(body.total);
+        }
+        applySummaryMeta(body);
+        setLoadError(false);
+        setLoadErrorMessage('');
+        return body;
+      }, [applySummaryMeta, listView, notes.length, query, selectedTag]);
+
+      /** Fetch the next page of live summaries; falls back to growing the DOM slice. */
+      const loadMoreNotes = useCallback(async () => {
+        if (notes.length >= notesTotal) {
+          setRenderLimit((current) => current + RENDER_STEP);
+          return;
+        }
+        setLoadingMore(true);
+        try {
+          const body = await fetchViewPage({ view: 'notes', query, tag: selectedTag, limit: INITIAL_RENDER, offset: notes.length });
+          setNotes((previous) => {
+            const seen = new Set(previous.map((note) => note.id));
+            return sortNotes([...previous, ...body.notes.filter((note) => !seen.has(note.id))]);
+          });
+          setNotesTotal(body.total);
+          setRenderLimit((current) => current + RENDER_STEP);
+          applySummaryMeta(body);
+        } catch (error) {
+          setNotice(error instanceof Error ? error.message : String(error));
+        } finally {
+          setLoadingMore(false);
+        }
+      }, [applySummaryMeta, notes, notesTotal, query, selectedTag]);
+
+      // Load the active view whenever the panel opens or filters/view change.
+      useEffect(() => {
+        if (!ready) return undefined;
+        const key = `${listView}\u0000${query}\u0000${selectedTag}`;
+        if (key === lastFilterKeyRef.current) return undefined;
+        lastFilterKeyRef.current = key;
+        const requestId = ++filterRequestRef.current;
+        const timer = window.setTimeout(() => {
+          void (async () => {
+            try {
+              const body = await reloadCurrentView();
+              if (listView === 'notes' && parseQuery(query).terms.length > 0) {
+                const archiveBody = await fetchViewPage({ view: 'archive', query, limit: 200, full: true });
+                if (requestId === filterRequestRef.current) setArchived(sortByArchived(archiveBody.notes));
+              }
+              if (requestId === filterRequestRef.current) {
+                // Summary responses do not replace the editor; only fresh loads do.
+                if (body?.notes && editorRef.current.id === null) setSaveState('idle');
+              }
+            } catch (error) {
+              if (requestId === filterRequestRef.current) {
+                setLoadError(true);
+                setLoadErrorMessage(error instanceof Error ? error.message : String(error));
+              }
+            }
+          })();
+        }, 120);
+        return () => window.clearTimeout(timer);
+      }, [ready, listView, query, selectedTag, reloadCurrentView]);
+
       /** Total attachment bytes across all lists (rough disk-usage signal). */
       const attachmentBytes = useMemo(() => [...notes, ...archived, ...trashed].reduce(
         (total, item) => total + item.attachments.reduce((sum, attachment) => sum + (attachment.size || 0), 0),
@@ -4811,7 +5152,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (cursorIndex < 0) return;
         const timer = window.setTimeout(() => {
-          const element = document.querySelector('.dsh-sp__listScroll [data-cursor="true"]');
+          const element = panelRef.current?.querySelector('.dsh-sp__listScroll [data-cursor="true"]');
           if (element) element.scrollIntoView({ block: 'nearest' });
         }, 0);
         return () => window.clearTimeout(timer);
@@ -4896,27 +5237,35 @@ window.__ModuleLoader__.load({
 
       const bulkSend = useCallback(() => {
         const picked = visibleNotes.filter((note) => selectedIds.has(note.id));
-        const attachments = [];
-        const parts = [];
-        for (const note of picked) {
-          if (note.text.trim() !== '') parts.push(note.text.trim());
-          for (const attachment of note.attachments) attachments.push({ id: attachment.id, name: attachment.name, type: attachment.type });
-        }
-        if (parts.length === 0 && attachments.length === 0) return;
-        setSelectMode(false);
-        setSelectedIds(new Set());
-        queueComposerText(parts.join('\n\n---\n\n'), attachments);
-        sendToConversation();
-      }, [selectedIds, visibleNotes, sendToConversation]);
+        if (picked.length === 0) return;
+        void (async () => {
+          try {
+            const fullNotes = await Promise.all(picked.map((note) => fullNoteOf(note)));
+            const attachments = [];
+            const parts = [];
+            for (const note of fullNotes) {
+              if (note.text.trim() !== '') parts.push(note.text.trim());
+              for (const attachment of note.attachments) attachments.push({ id: attachment.id, name: attachment.name, type: attachment.type });
+            }
+            if (parts.length === 0 && attachments.length === 0) return;
+            setSelectMode(false);
+            setSelectedIds(new Set());
+            queueComposerText(parts.join('\n\n---\n\n'), attachments);
+            sendToConversation();
+          } catch (error) {
+            setNotice(error instanceof Error ? error.message : String(error));
+          }
+        })();
+      }, [selectedIds, visibleNotes, sendToConversation, t]);
 
       /** Open `- [ ]` count across live notes; the badge on the to-dos tab. */
-      const openTaskCount = useMemo(() => notes.reduce(
-        (total, note) => total + collectTasks(note).filter((task) => !task.done).length,
-        0,
-      ), [notes]);
+      const openTaskCount = openTasksTotal !== null
+        ? openTasksTotal
+        : notes.reduce((total, note) => total + collectTasks(note).filter((task) => !task.done).length, 0);
+      const todoSource = todoNotes ?? notes;
 
       /** To-do roll-up groups: one per note that has tasks, newest note first. */
-      const todoGroups = useMemo(() => notes
+      const todoGroups = useMemo(() => todoSource
         .filter((note) => selectedTag === '' || note.tags.includes(selectedTag))
         .filter((note) => (parsedQuery.after === 0 || note.updatedAt >= parsedQuery.after)
           && (parsedQuery.before === 0 || note.updatedAt <= parsedQuery.before))
@@ -4926,7 +5275,7 @@ window.__ModuleLoader__.load({
         }))
         .filter((group) => group.tasks.length > 0)
         .sort((left, right) => right.note.updatedAt - left.note.updatedAt),
-      [notes, parsedQuery, selectedTag, termsMatch]);
+      [todoSource, parsedQuery, selectedTag, termsMatch]);
 
       // 搜索在主列表无结果时，检查归档里是否有同样的词——防「便签丢了」恐慌。
       // (Top-level hook: conditional placement broke the hooks order → blank panel.)
@@ -5131,7 +5480,12 @@ window.__ModuleLoader__.load({
           'aria-label': t('editor.preview'),
         }, editor.text.trim() === ''
           ? h('span', { className: 'dsh-sp__previewEmpty' }, t('editor.emptyPreview'))
-          : renderMarkdown(editor.text, toggleTask, t('editor.task'), t('editor.copyCode'), parsedQuery.terms))
+          : editor.text.length > MAX_MARKDOWN_RENDER_CHARS
+            ? [
+              renderMarkdown(editor.text.slice(0, MAX_MARKDOWN_RENDER_CHARS), toggleTask, t('editor.task'), t('editor.copyCode'), parsedQuery.terms),
+              h('div', { key: 'preview-truncated', className: 'dsh-sp__previewEmpty' }, t('editor.previewTruncated')),
+            ]
+            : renderMarkdown(editor.text, toggleTask, t('editor.task'), t('editor.copyCode'), parsedQuery.terms))
         : h('textarea', {
           ref: textareaRef,
           className: 'dsh-sp__textarea',
@@ -5275,10 +5629,10 @@ window.__ModuleLoader__.load({
           h('span', null, t('panel.deleted')),
           h('button', { type: 'button', className: 'dsh-sp__textBtn', onClick: undoDelete }, t('panel.undo'))) : null);
         const viewTabs = [
-          { key: 'notes', label: t('panel.notesTab'), count: notes.length },
-          { key: 'archive', label: t('archive.title'), count: archived.length },
+          { key: 'notes', label: t('panel.notesTab'), count: viewCounts ? viewCounts.notes : notes.length },
+          { key: 'archive', label: t('archive.title'), count: viewCounts ? viewCounts.archived : archived.length },
           { key: 'todos', label: t('todos.title'), count: openTaskCount },
-          { key: 'trash', label: t('trash.title'), count: trashed.length },
+          { key: 'trash', label: t('trash.title'), count: viewCounts ? viewCounts.trashed : trashed.length },
         ];
         const onTabArrow = (event, key) => {
           if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
@@ -5296,7 +5650,7 @@ window.__ModuleLoader__.load({
               'data-view': tab.key,
               'aria-selected': listView === tab.key ? 'true' : 'false',
               tabIndex: listView === tab.key ? 0 : -1,
-              'aria-controls': 'dsh-sp-feed',
+              'aria-controls': feedIdRef.current,
               onKeyDown: (event) => onTabArrow(event, tab.key),
               onClick: () => setListView(tab.key),
             }, tab.label, h('span', { className: 'dsh-sp__tabCount' }, String(tab.count))))),
@@ -5526,7 +5880,7 @@ window.__ModuleLoader__.load({
                 onChange: () => toggleTaskInNote(group.note, task.lineIndex),
               }),
               h('span', { className: 'dsh-sp__mdTaskText', 'data-done': task.done ? 'true' : 'false' },
-                renderInline(task.text, terms)))));
+                renderInline(task.text, parsedQuery.terms)))));
           if (groups.length > 0) {
             const withOpen = groups.filter((group) => group.open.length > 0);
             const withDone = groups.filter((group) => group.done.length > 0);
@@ -5585,15 +5939,17 @@ window.__ModuleLoader__.load({
                 onSend: sendToChat,
               }))));
           }
-          if (visibleNotes.length > shownNotes.length) {
+          const remainingNotes = Math.max(visibleNotes.length - shownNotes.length, notesTotal - notes.length);
+          if (remainingNotes > 0) {
             listArea.push(h('button', {
               type: 'button',
               className: 'dsh-sp__showMore',
-              onClick: () => setRenderLimit((current) => current + RENDER_STEP),
-            }, t('panel.showMore') + ' (' + (visibleNotes.length - shownNotes.length) + ')'));
+              disabled: loadingMore,
+              onClick: () => { void loadMoreNotes(); },
+            }, t('panel.showMore') + ' (' + remainingNotes + ')'));
           }
         }
-        feedChildren.push(h('div', { className: 'dsh-sp__listScroll', id: 'dsh-sp-feed', role: 'tabpanel' }, listArea));
+        feedChildren.push(h('div', { className: 'dsh-sp__listScroll', id: feedIdRef.current, role: 'tabpanel' }, listArea));
       }
 
       return h('div', { className: 'dsh-sp', ref: panelRef, 'data-narrow': narrow ? 'true' : 'false', 'data-compact': compact ? 'true' : 'false', onDrop, onDragOver, onDragLeave },
@@ -5830,6 +6186,68 @@ window.__ModuleLoader__.load({
       return h('span', { className: 'dsh-sp__trailBadge', title: t('sidebar.openTodos') + ' ' + count }, count > 99 ? '99+' : String(count));
     }
 
+    /** `@` composer source: pick a note to insert its full text into the draft. */
+    function createScratchpadInputSource(t) {
+      const texts = new Map();
+      return {
+        trigger: '@',
+        name: t('panel.title'),
+        order: 50,
+        showGroupTitle: true,
+        async candidates(_session, request) {
+          const raw = String(request?.query || '').trim();
+          try {
+            const body = await fetchSummary({
+              view: 'notes',
+              limit: 8,
+              full: true,
+              ...(raw === '' ? {} : { terms: [raw] }),
+            });
+            texts.clear();
+            return body.notes.map((note) => {
+              texts.set(note.id, note.text);
+              const title = previewText(note.text).replace(/\s+/g, ' ').trim().slice(0, 60) || t('note.untitled');
+              return {
+                name: note.id,
+                label: title,
+                description: note.tags.length > 0 ? note.tags.map((tag) => '#' + tag).join(' ') : undefined,
+                icon: 'file',
+                hint: t('input.noteHint'),
+                value: note.id,
+              };
+            });
+          } catch {
+            return [];
+          }
+        },
+        onPick(pick) {
+          const text = texts.get(pick.candidate.value);
+          return typeof text === 'string' ? { text } : undefined;
+        },
+      };
+    }
+
+    /** Conversation card for scratchpad_* tool calls. */
+    function ScratchpadToolView({ toolName, phase, block, openScratchpad, t }) {
+      const action = String(toolName || '').replace(/^scratchpad_/, '');
+      const labels = {
+        list: 'tool.list', search: 'tool.search', read: 'tool.read', create: 'tool.create',
+        append: 'tool.append', update: 'tool.update', delete: 'tool.delete', archive: 'tool.archive', attach: 'tool.attach',
+      };
+      const text = phase === 'result' && Array.isArray(block?.content)
+        ? block.content.filter((item) => item && item.type === 'text').map((item) => item.text || '').join('\n')
+        : '';
+      const failed = phase === 'result' && block?.isError === true;
+      const firstLine = text.split('\n').map((line) => line.trim()).find(Boolean) || '';
+      const noteId = block?.meta && typeof block.meta === 'object' ? block.meta.noteId : undefined;
+      return h('div', { className: 'dsh-sp__toolCard', 'data-state': failed ? 'error' : phase === 'result' ? 'done' : 'running' },
+        h('div', { className: 'dsh-sp__toolHead' },
+          h('span', { className: 'dsh-sp__toolAction' }, t(labels[action] || 'tool.list')),
+          h('span', { className: 'dsh-sp__toolStatus' }, failed ? t('tool.failed') : phase === 'result' ? t('tool.done') : t('tool.running'))),
+        firstLine ? h('div', { className: 'dsh-sp__toolLine', title: firstLine }, firstLine.slice(0, 160)) : null,
+        h('button', { type: 'button', className: 'dsh-sp__textBtn', onClick: () => { openScratchpad?.(noteId); } }, t('tool.open')));
+    }
+
     return {
       inject: ['slots', 'locale', 'layout'],
       apply(ctx) {
@@ -5868,6 +6286,40 @@ window.__ModuleLoader__.load({
           }),
         }, PanelPage));
 
+        // Optional docked right-sidebar view: the same panel beside the chat.
+        ctx.inject(['sidebarRightTabs', 'sidebarRight'], (scoped) => {
+          try {
+            const tabs = scoped.get('sidebarRightTabs');
+            if (tabs && typeof tabs.register === 'function') {
+              scoped.effect(() => tabs.register({
+                id: RIGHT_TAB_ID,
+                kind: 'scratchpad',
+                title: () => t('panel.title'),
+                guide: [{
+                  id: 'scratchpad',
+                  order: 60,
+                  title: () => t('panel.title'),
+                  description: () => t('panel.subtitle'),
+                }],
+              }), 'scratchpad: right sidebar tab type');
+            }
+            scoped.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+              name: 'sidebar.right.pane.tab',
+              key: RIGHT_TAB_ID,
+              locale: NS,
+              inject: () => ({
+                t,
+                sendToConversation: () => ctx.layout.selectPanel('conversation'),
+                shortcutHint: () => activeShortcutHints.open,
+                newHint: () => activeShortcutHints.new,
+                searchHint: () => activeShortcutHints.search,
+              }),
+            }, PanelPage)), 'scratchpad: right sidebar tab body');
+          } catch (error) {
+            scoped.logger?.warn?.('scratchpad: right sidebar tab unavailable: ' + (error instanceof Error ? error.message : String(error)));
+          }
+        });
+
         // DSH 0.4.1 integration: save selected chat text as a note, and show
         // the open to-do count at the end of the Scratchpad sidebar row.
         ctx.slots.inject('conversation.chat.selection-actions', () => ctx.slots.register({
@@ -5886,6 +6338,16 @@ window.__ModuleLoader__.load({
           inject: () => ({ t }),
         }, SidebarTodoBadge));
 
+        // Custom conversation cards for every scratchpad tool call.
+        for (const toolName of SCRATCHPAD_TOOL_NAMES) {
+          ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
+            name: 'tool.call.toolview',
+            key: toolName,
+            locale: NS,
+            inject: () => ({ t, openScratchpad: () => { ctx.layout.selectPanel(PANEL_ID); } }),
+          }, ScratchpadToolView));
+        }
+
         // The panel cannot reach the composer directly; this session seat places
         // the text the panel queued before switching panels.
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
@@ -5894,6 +6356,35 @@ window.__ModuleLoader__.load({
           order: 1000,
           inject: () => ({ sessions: ctx.get('sessions'), getSessions: () => ctx.get('sessions'), t }),
         }, ComposerHandoffBridge));
+
+        // Composer integrations: /note opens the panel, @<note> inserts
+        // the selected note's full text into the draft.
+        ctx.inject(['commandUi'], (scoped) => {
+          try {
+            const commands = scoped.get('commandUi');
+            if (commands && typeof commands.register === 'function') {
+              scoped.effect(() => commands.register({
+                name: 'note',
+                label: () => t('command.note'),
+                description: () => t('command.noteDesc'),
+                available: () => true,
+                ui: { kind: 'action', run: () => { ctx.layout.selectPanel(PANEL_ID); } },
+              }), 'scratchpad: /note command');
+            }
+          } catch (error) {
+            scoped.logger?.warn?.('scratchpad: /note command unavailable: ' + (error instanceof Error ? error.message : String(error)));
+          }
+        });
+        ctx.inject(['inputTriggers'], (scoped) => {
+          try {
+            const sources = scoped.get('inputTriggers');
+            if (sources && typeof sources.registerSource === 'function') {
+              scoped.effect(() => sources.registerSource(createScratchpadInputSource(t)), 'scratchpad: @note source');
+            }
+          } catch (error) {
+            scoped.logger?.warn?.('scratchpad: @note source unavailable: ' + (error instanceof Error ? error.message : String(error)));
+          }
+        });
 
         // In-app shortcuts. Registration is optional: a host without the
         // shortcuts service simply has no bindings and the panel still works.

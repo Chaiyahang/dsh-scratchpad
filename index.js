@@ -8,9 +8,10 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { chmod, copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, link, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import os from 'node:os';
+import { gzipSync } from 'node:zlib';
 
 /** Tunable defaults. Every field is validated by the exported Config schema. */
 const CONFIG_DEFAULTS = Object.freeze({
@@ -711,8 +712,23 @@ export function apply(ctx, config) {
   // HTTP helpers
   // -------------------------------------------------------------------
 
-  function json(value, status = 200) {
-    return new Response(JSON.stringify(value), {
+  function json(value, status = 200, request = null) {
+    const body = JSON.stringify(value);
+    const acceptsGzip = request !== null && /\bgzip\b/i.test(request.headers.get('accept-encoding') || '');
+    if (status === 200 && acceptsGzip && body.length >= 1024) {
+      const compressed = gzipSync(body);
+      return new Response(compressed, {
+        status,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'content-encoding': 'gzip',
+          'content-length': String(compressed.byteLength),
+          vary: 'Accept-Encoding',
+        },
+      });
+    }
+    return new Response(body, {
       status,
       headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
     });
@@ -762,7 +778,7 @@ export function apply(ctx, config) {
     // payload entirely — one revision covers both the live and trash views.
     const since = Number(url.searchParams.get('since'));
     if (Number.isInteger(since) && since === state.revision) {
-      return json({ ok: true, revision: state.revision, unchanged: true, notes: [] });
+      return json({ ok: true, revision: state.revision, unchanged: true, notes: [] }, 200, request);
     }
     const live = state.notes.filter((note) => !note.deletedAt && !note.archivedAt);
     const archived = state.notes.filter((note) => !note.deletedAt && note.archivedAt);
@@ -779,13 +795,13 @@ export function apply(ctx, config) {
         notes: live.map(withCount),
         archived: archived.map(withCount),
         trashed,
-      });
+      }, 200, request);
     }
     return json({
       ok: true,
       revision: state.revision,
       notes: trash ? trashed : archive ? archived.map(withCount) : live.map(withCount),
-    });
+    }, 200, request);
   }
 
   async function handleSave(request) {
@@ -1902,15 +1918,114 @@ export function apply(ctx, config) {
   /** Tiny polling target for the sidebar badge: open task count + revision. */
   async function handleSummary() {
     const state = await readState();
+    return json({ ok: true, revision: state.revision, openTasks: countOpenTasks(state.notes) });
+  }
+
+  function countOpenTasks(notes) {
     let openTasks = 0;
-    for (const note of state.notes) {
+    for (const note of notes) {
       if (note.deletedAt || note.archivedAt) continue;
       for (const line of note.text.split('\n')) {
         const match = /^\s*[-*]\s+\[([ xX])\]\s?/.exec(line);
         if (match !== null && match[1].toLowerCase() !== 'x') openTasks += 1;
       }
     }
-    return json({ ok: true, revision: state.revision, openTasks });
+    return openTasks;
+  }
+
+  const PANEL_EXCERPT_CHARS = 2000;
+
+  function panelSummary(note, historyCount) {
+    const truncated = note.text.length > PANEL_EXCERPT_CHARS;
+    return {
+      id: note.id,
+      text: truncated ? note.text.slice(0, PANEL_EXCERPT_CHARS) : note.text,
+      textLength: note.text.length,
+      excerptTruncated: truncated,
+      tags: [...note.tags],
+      pinned: note.pinned === true,
+      createdAt: note.createdAt,
+      updatedAt: note.updatedAt,
+      deletedAt: note.deletedAt || 0,
+      archivedAt: note.archivedAt || 0,
+      attachments: note.attachments.map((attachment) => ({ ...attachment })),
+      source: note.source || null,
+      historyCount: historyCount || 0,
+    };
+  }
+
+  /** Paginated summaries for the panel feed; full=1 returns full bodies for search/todo. */
+  async function handleSummaryList(request) {
+    const url = new URL(request.url);
+    const view = url.searchParams.get('view') === 'archive' ? 'archive' : url.searchParams.get('view') === 'trash' ? 'trash' : 'notes';
+    const full = url.searchParams.get('full') === '1';
+    let limit = Number(url.searchParams.get('limit'));
+    if (!Number.isInteger(limit)) limit = 80;
+    limit = Math.min(Math.max(limit, 1), 1000);
+    let offset = Number(url.searchParams.get('offset'));
+    if (!Number.isInteger(offset) || offset < 0) offset = 0;
+    const state = await readState();
+    const live = state.notes.filter((note) => !note.deletedAt && !note.archivedAt);
+    const archived = state.notes.filter((note) => !note.deletedAt && note.archivedAt);
+    const trashed = state.notes.filter((note) => note.deletedAt);
+    const counts = { notes: live.length, archived: archived.length, trashed: trashed.length };
+    const census = new Map();
+    for (const note of live) for (const tag of note.tags) census.set(tag, (census.get(tag) || 0) + 1);
+    const tags = [...census.entries()]
+      .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+      .map(([tag, count]) => ({ tag, count }));
+    const openTasks = countOpenTasks(state.notes);
+    const since = Number(url.searchParams.get('since'));
+    if (Number.isInteger(since) && since === state.revision) {
+      return json({ ok: true, revision: state.revision, unchanged: true, view, notes: [], total: 0, offset, limit, hasMore: false, counts, tags, openTasks }, 200, request);
+    }
+    let list = view === 'archive' ? archived : view === 'trash' ? trashed : live;
+    if (view !== 'trash') {
+      let terms = [];
+      try {
+        const parsed = JSON.parse(url.searchParams.get('terms') || '[]');
+        if (Array.isArray(parsed)) terms = parsed.filter((term) => typeof term === 'string' && term !== '').map(foldText);
+      } catch {}
+      const tag = url.searchParams.get('tag') || '';
+      const after = Number(url.searchParams.get('after'));
+      const before = Number(url.searchParams.get('before'));
+      list = list.filter((note) => {
+        if (view === 'notes' && tag !== '' && !note.tags.includes(tag)) return false;
+        if (Number.isFinite(after) && after > 0 && note.updatedAt < after) return false;
+        if (Number.isFinite(before) && before > 0 && note.updatedAt > before) return false;
+        if (terms.length > 0) {
+          const text = foldText(note.text);
+          if (!terms.every((term) => text.includes(term)
+            || note.tags.some((item) => foldText(item).includes(term))
+            || note.attachments.some((item) => foldText(item.name).includes(term)))) return false;
+        }
+        return true;
+      });
+    }
+    if (view === 'notes') {
+      list = [...list].sort((left, right) => (Number(right.pinned) - Number(left.pinned)) || (right.updatedAt - left.updatedAt));
+    } else if (view === 'archive') {
+      list = [...list].sort((left, right) => (right.archivedAt || 0) - (left.archivedAt || 0));
+    } else {
+      list = [...list].sort((left, right) => (right.deletedAt || 0) - (left.deletedAt || 0));
+    }
+    const total = list.length;
+    const page = list.slice(offset, offset + limit);
+    const hist = await loadHistory();
+    const notes = page.map((note) => (full
+      ? { ...note, historyCount: historyOf(hist, note.id).length, textLength: note.text.length }
+      : panelSummary(note, historyOf(hist, note.id).length)));
+    return json({ ok: true, revision: state.revision, view, total, offset, limit, hasMore: offset + page.length < total, notes, counts, tags, openTasks }, 200, request);
+  }
+
+  async function handleNoteItem(request) {
+    const url = new URL(request.url);
+    const id = url.searchParams.get('id') || '';
+    const state = await readState();
+    const note = state.notes.find((item) => item.id === id);
+    if (!note) return json({ ok: false, error: { code: 'scratchpad-not-found', message: 'note not found' } }, 404);
+    const hist = await loadHistory();
+    return json({ ok: true, note: { ...note, historyCount: historyOf(hist, id).length, textLength: note.text.length } });
   }
 
   /** Rename/remove one tag across every live note in a single locked write. */
@@ -2082,7 +2197,9 @@ export function apply(ctx, config) {
     return {
       schema,
       render: (_args, value) => [{ type: 'text', text: render(value) }],
-      ...(presentationMeta ? { presentationMeta } : {}),
+      presentationMeta: presentationMeta ?? ((_args, value) => (value && typeof value === 'object' && typeof value.id === 'string'
+        ? { noteId: value.id }
+        : { count: Number(value?.shown ?? value?.total ?? 0) })),
     };
   }
 
@@ -2203,6 +2320,16 @@ export function apply(ctx, config) {
     if (!isAbsolute(path)) throw new Error('path must be an absolute path');
     const refusal = credentialRefusal(path);
     if (refusal !== null) throw new Error(refusal);
+    // Symlinks can give a credential store an innocent-looking name; check
+    // the resolved target as well before reading anything.
+    let resolvedPath = path;
+    try {
+      resolvedPath = await realpath(path);
+    } catch {}
+    if (resolvedPath !== path) {
+      const resolvedRefusal = credentialRefusal(resolvedPath);
+      if (resolvedRefusal !== null) throw new Error(resolvedRefusal);
+    }
     const realName = basename(path) || 'attachment';
     // A custom display name never hides where the file came from: the real
     // name always rides along, so the panel shows both.
@@ -2635,6 +2762,8 @@ export function apply(ctx, config) {
       // same path separately throws and would abort the whole batch.
       const definitions = [
         { path: `${API}/notes`, handlers: { GET: handleList, POST: handleSave } },
+        { path: `${API}/notes/summary`, handlers: { GET: handleSummaryList } },
+        { path: `${API}/notes/item`, handlers: { GET: handleNoteItem } },
         { path: `${API}/notes/delete`, handlers: { POST: handleDeleteNote } },
         { path: `${API}/notes/history`, handlers: { GET: handleNoteHistory } },
         { path: `${API}/files`, handlers: { GET: handleFile, POST: handleUpload } },

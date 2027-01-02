@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.11.0 — 2027-01-02
+
+### Added
+
+- **列表摘要分页与按需正文**：新增 `GET /api/scratchpad/notes/summary`（支持 `view`/`limit`/`offset`/`terms`/`tag`/`after`/`before`/`full` 与 `since` 条件请求）和 `GET /api/scratchpad/notes/item`；面板主列表按 80 条分页，打开长便签才取全文，搜索/待办按需请求完整正文，归档/回收站按视图懒加载；旧 `/notes` 接口保持兼容
+- **右侧栏停靠便签**：注册 `sidebarRightTabs`（`kind: scratchpad`）与 `sidebar.right.pane.tab`，可在对话旁停靠面板；面板 DOM 查询与 feed id 改为实例隔离
+- **输入框集成**：`/note` 客户端命令打开便签面板；`@` 输入源按关键词列出便签并插入完整正文到草稿
+- **自定义工具卡片**：9 个 `scratchpad_*` 工具注册 `tool.call.toolview` 专用卡片并附带 `presentationMeta.noteId`，卡片显示动作/状态/结果摘要与打开便签入口
+
+### Fixed
+
+- **长文本 UI（issue #1）**：编辑器 textarea 最大高度限制为 360px，内容超出后在内部滚动，不再把输入区撑出可视范围；Markdown 预览同样限制高度，超过 10 万字符时截断并显示提示
+- **待办视图崩溃**：待办分组渲染误用了未定义的 `terms` 变量，现改用 `parsedQuery.terms`；新增打开待办视图的客户端回归测试
+- **凭据路径校验加固**：`scratchpad_attach` 在名称黑名单之外解析真实路径（`realpath`），拒绝通过符号链接指向 `.env`、`.ssh` 等凭据文件的绕过
+- **可访问性**：导入/清空备份/快照恢复弹窗与 Lightbox 支持 Tab 焦点陷阱和关闭后焦点归还；附件缩略图的 Enter/Space 不再冒泡触发票据卡片的“打开便签”；触屏下重命名按钮常显、操作按钮加大
+
+### Performance
+
+- **列表响应压缩**：`GET /api/scratchpad/notes` 在请求声明 `Accept-Encoding: gzip` 且响应超过 1 KB 时返回 gzip 压缩 JSON，保持小响应与非 gzip 调用方原样兼容
+
+### Tests / CI
+
+- 新增长文本 UI、gzip 传输、附件符号链接绕过、缩略图键盘事件、焦点管理、摘要分页/按需加载、右侧栏与输入源/工具卡片等回归测试；全量 63 个测试文件通过
+- CI 增加 `@deepseek-ai/dsh-tools` 的 `next` / `alpha` 双版本矩阵（Node 22/24），覆盖当前与 alpha DSH 的真实工具契约
+
 ## 0.10.0 — 2026-12-31
 
 ### Added

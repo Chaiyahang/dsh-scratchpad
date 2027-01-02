@@ -123,6 +123,10 @@ assert(source.includes("const missing = Number(result.missingAttachments) || 0;"
   'an import reports how many attachment payloads were missing');
 assert(source.includes("offline ? h('div', { className: 'dsh-sp__notice', role: 'status'") && source.includes("t('panel.offline')"),
   'the offline state is actually rendered, not only tracked');
+assert(source.includes('restoreFocusRef') && source.includes("event.key !== 'Tab'") && source.includes('focusable'),
+  'dialogs trap Tab and restore focus when they close');
+assert(source.includes('dialogRef') && source.includes('focusDialog'),
+  'the lightbox manages its own dialog focus');
 assert(['trash.emptied', 'trash.deletedForever'].every((key) => dicts.en[key].includes('Clear all backups') && dicts.zh[key].includes('清除所有备份')),
   'after a delete the panel names the entry that erases what is left');
 

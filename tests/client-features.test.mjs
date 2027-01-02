@@ -104,7 +104,7 @@ assert(source.includes('drafts = conversation.createDrafts(sessionId, files, upl
   'createDrafts receives the official third uploadImages argument');
 assert(source.includes('diffLines(entry.text, editor.text)') && source.includes('setDiffHistory('),
   'history entries diff against the current editor text');
-assert(source.includes('function downloadTextFile(text, fileName) {') && source.includes('downloadTextFile(note.text, noteMarkdownFileName(note))'),
+assert(source.includes('function downloadTextFile(text, fileName) {') && source.includes('downloadTextFile(full.text, noteMarkdownFileName(full))'),
   'single-note Markdown download is client-side');
 
 console.log('client features test passed');

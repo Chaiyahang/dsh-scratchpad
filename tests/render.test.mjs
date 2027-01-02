@@ -34,7 +34,7 @@ const useLayoutEffect = () => {};
 const React = { Fragment: 'fragment' };
 
 const build = new Function('h', 'React', 'useState', 'useEffect', 'useLayoutEffect', 'useMemo', 'useRef', 'useCallback',
-  body + '\nreturn { PanelPage, NoteCard, ArchiveCard, TrashCard, AttachmentTile, Lightbox, SelectionSaveAction, SidebarTodoBadge };');
+  body + '\nreturn { PanelPage, NoteCard, ArchiveCard, TrashCard, AttachmentTile, Lightbox, SelectionSaveAction, SidebarTodoBadge, ScratchpadToolView };');
 const parts = build(createElement, React, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback);
 
 function assert(condition, message) {
@@ -307,6 +307,26 @@ assert(tile && typeof tile.type !== 'undefined', 'AttachmentTile renders');
 const lightboxAlone = parts.Lightbox({ attachment: note.attachments[0], attachments: note.attachments, onClose: noop, t });
 assert(lightboxAlone && typeof lightboxAlone.type !== 'undefined', 'Lightbox renders');
 
+// Keyboard activation on an attachment thumbnail must not bubble into the
+// card's note-opening role=button handler.
+{
+  const cardTree = parts.NoteCard({ note, active: true, confirming: false, t, selectMode: false, selected: false, onOpen: noop, onOpenAttachment: noop, onCopyText: noop, onExportMd: noop, onExport: noop, onArchive: noop, onTogglePin: noop, onRequestDelete: noop, onSend: noop });
+  const buttons = [];
+  const walk = (node) => {
+    if (node === null || node === undefined || typeof node !== 'object') return;
+    if (Array.isArray(node)) { for (const child of node) walk(child); return; }
+    if (typeof node.type === 'function') { walk(node.type(node.props)); return; }
+    if (node.type === 'button' && String(node.props?.className || '').includes('dsh-sp__thumb')) buttons.push(node);
+    if (node.props?.children !== undefined && node.children.length === 0) walk(node.props.children);
+    for (const child of node.children || []) walk(child);
+  };
+  walk(cardTree);
+  assert(buttons.length > 0, 'the card renders a clickable attachment thumbnail');
+  let stopped = false;
+  buttons[0].props.onKeyDown?.({ key: 'Enter', stopPropagation() { stopped = true; }, preventDefault() {} });
+  assert(stopped, 'Enter on a thumbnail stops propagation to the card opener');
+}
+
 // Gallery arrows need their own accessible names; the previous button used to
 // borrow the close label and the next button had none.
 {
@@ -327,6 +347,34 @@ assert(lightboxAlone && typeof lightboxAlone.type !== 'undefined', 'Lightbox ren
 }
 
 console.log('render smoke test passed');
+
+// Custom tool card: shows the tool action, result summary and opens Scratchpad.
+{
+  let opened = null;
+  const card = parts.ScratchpadToolView({
+    toolName: 'scratchpad_read',
+    phase: 'result',
+    block: { content: [{ type: 'text', text: 'Note abc123\ncreated ...' }], isError: false, meta: { noteId: 'abc123' } },
+    openScratchpad: (noteId) => { opened = noteId; },
+    t,
+  });
+  const texts = [];
+  let button = null;
+  const walk = (node) => {
+    if (node === null || node === undefined) return;
+    if (typeof node === 'string' || typeof node === 'number') { texts.push(String(node)); return; }
+    if (typeof node !== 'object') return;
+    if (Array.isArray(node)) { for (const child of node) walk(child); return; }
+    if (node.type === 'button') button = node;
+    if (node.props?.children !== undefined && node.children.length === 0) walk(node.props.children);
+    for (const child of node.children || []) walk(child);
+  };
+  walk(card);
+  assert(texts.includes('L:tool.read') && texts.includes('L:tool.done') && texts.some((text) => text.includes('Note abc123')), 'the tool card shows its action, status and result summary');
+  assert(button && button.children[0] === 'L:tool.open', 'the tool card renders an Open Scratchpad button');
+  button.props.onClick();
+  assert(opened === 'abc123', 'the tool card passes the note id to the opener');
+}
 
 // Chat selection action: POSTs the selected text as a new note, clears the
 // selection, and keeps the button in a saved state until the pill dismisses.

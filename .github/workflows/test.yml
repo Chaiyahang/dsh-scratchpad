@@ -14,6 +14,9 @@ jobs:
       matrix:
         # The two supported LTS lines. Node 20 reached end of life in April 2025.
         node: [22, 24]
+        # Exercise both the current next/latest line and the alpha line DSH
+        # Desktop ships against, so real ToolsService contract drift is caught.
+        dsh-tools: [next, alpha]
     steps:
       # Pinned to a commit so a moved tag cannot change what CI runs.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -24,5 +27,5 @@ jobs:
       - run: node --check client.js
       # Real ToolsService contract check (tests/real-tools-contract.test.mjs).
       # Not a runtime dependency: installed here only, then discarded with the runner.
-      - run: npm install --no-save --no-package-lock --no-audit --no-fund @deepseek-ai/dsh-tools@next
+      - run: npm install --no-save --no-package-lock --no-audit --no-fund @deepseek-ai/dsh-tools@${{ matrix.dsh-tools }}
       - run: npm test
