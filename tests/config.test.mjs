@@ -6,7 +6,10 @@ import { createHarness, assert } from './helpers.mjs';
 // Config is a Standard Schema (Schemastery when the host supplies it, a small
 // compatible fallback in isolated tests). Every tunable has a safe default and
 // invalid values are rejected loudly.
-assert(plugin.Config && typeof plugin.Config === 'object' && plugin.Config['~standard'], 'the Host plugin exports a Standard Schema Config');
+// Schemastery schemas are callable functions (and carry ~standard); the
+// isolated-test fallback is a plain object. Both satisfy Standard Schema.
+assert(plugin.Config && (typeof plugin.Config === 'object' || typeof plugin.Config === 'function')
+  && plugin.Config['~standard'], 'the Host plugin exports a Standard Schema Config');
 const validated = await Promise.resolve(plugin.Config['~standard'].validate({}));
 assert(validated && validated.value, 'an empty config validates and receives defaults');
 assert(validated.value.maxAttachmentBytes === 25 * 1024 * 1024 && validated.value.maxTextLength === 1_000_000, 'default attachment and text limits are preserved');
